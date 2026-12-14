@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1E3A8A"/>
+  <rect x="32" y="32" width="448" height="448" rx="88" fill="none" stroke="#93C5FD" stroke-opacity="0.25" stroke-width="4"/>
+  <!-- Open encyclopedia book & compass crest -->
+  <path d="M120 176c0-13.255 10.745-24 24-24h88c13.255 0 24 10.745 24 24v176c-18-12-40-18-68-18h-44c-13.255 0-24-10.745-24-24V176z" fill="#FBF9F5"/>
+  <path d="M392 176c0-13.255-10.745-24-24-24h-88c-13.255 0-24 10.745-24 24v176c18-12 40-18 68-18h44c13.255 0 24-10.745 24-24V176z" fill="#EBE6DF"/>
+  <line x1="256" y1="164" x2="256" y2="356" stroke="#1E3A8A" stroke-width="6" stroke-linecap="round"/>
+  <!-- Subtle page lines -->
+  <line x1="154" y1="206" x2="222" y2="206" stroke="#1E3A8A" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  <line x1="154" y1="238" x2="222" y2="238" stroke="#1E3A8A" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  <line x1="154" y1="270" x2="206" y2="270" stroke="#1E3A8A" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  <line x1="290" y1="206" x2="358" y2="206" stroke="#1E3A8A" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  <line x1="290" y1="238" x2="358" y2="238" stroke="#1E3A8A" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  <!-- Compass diamond at top center -->
+  <polygon points="256,82 276,122 256,142 236,122" fill="#F59E0B"/>
+</svg>

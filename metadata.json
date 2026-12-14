@@ -1,0 +1,6 @@
+{
+  "name": "دانانما — دستیار اطلاعات عمومی",
+  "description": "برنامه قابل نصب ویندوز برای افزایش اطلاعات عمومی با بانک سوالات چهارگزینه‌ای، ثبت سابقه نمایش و پاسخ‌ها، و گردآوری هوشمند از منابع وب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
