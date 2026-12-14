@@ -4,6 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
+import {
+  exchangeServerSync,
+  exportServerSnapshot,
+  getServerSyncInfo,
+} from './serverSyncStore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -744,10 +749,69 @@ async function runMultiMethodCuration(params: {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({limit: '2mb'}));
+  app.use(express.json({limit: '8mb'}));
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true, timestamp: new Date().toISOString()});
+  });
+
+  // Network Synchronization API (supports LAN / multi-PC Windows clients)
+  app.use('/api/sync', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.get('/api/sync/info', async (_req, res) => {
+    try {
+      const info = await getServerSyncInfo();
+      res.json(info);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در خواندن وضعیت سرور شبکه',
+      });
+    }
+  });
+
+  app.post('/api/sync/exchange', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const deviceId =
+        typeof body.deviceId === 'string' && body.deviceId.trim()
+          ? body.deviceId.trim().slice(0, 80)
+          : 'anonymous-node';
+      const since =
+        typeof body.since === 'string' && body.since.trim() ? body.since.trim() : null;
+      const changes = Array.isArray(body.changes) ? body.changes : [];
+
+      if (changes.length > 5000) {
+        res.status(400).json({error: 'تعداد رکوردهای ارسالی در یک نوبت همگام‌سازی بیش از حد مجاز است.'});
+        return;
+      }
+
+      const result = await exchangeServerSync({deviceId, since, changes});
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در تبادل همگام‌سازی شبکه',
+      });
+    }
+  });
+
+  app.get('/api/sync/export', async (_req, res) => {
+    try {
+      const snapshot = await exportServerSnapshot();
+      res.json(snapshot);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در دریافت نسخه پشتیبان سرور',
+      });
+    }
   });
 
   app.post('/api/questions/curate', async (req, res) => {

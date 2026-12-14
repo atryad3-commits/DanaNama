@@ -1,6 +1,8 @@
 import {SEED_QUESTIONS} from '../data/seedQuestions';
+import {IKnowledgeRepository} from '../storage/storageAdapter';
 import {
   AnswerRecord,
+  CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
@@ -12,12 +14,34 @@ import {
 } from '../types/knowledge';
 
 const DB_NAME = 'dananama_knowledge_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_QUESTIONS = 'questions';
 const STORE_META = 'meta';
 
+function generateId(prefix = 'q'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function getOrCreatePersistentDeviceId(): string {
+  const storageKey = 'dananama_device_id';
+  try {
+    const existing = window.localStorage.getItem(storageKey);
+    if (existing) return existing;
+    const created = generateId('win');
+    window.localStorage.setItem(storageKey, created);
+    return created;
+  } catch {
+    return generateId('win');
+  }
+}
+
 export const DEFAULT_META: UserKnowledgeMeta = {
   id: 'primary',
+  schemaVersion: CURRENT_SCHEMA_VERSION,
+  deviceId: 'local-node',
   totalScore: 0,
   currentStreak: 0,
   bestStreak: 0,
@@ -27,6 +51,9 @@ export const DEFAULT_META: UserKnowledgeMeta = {
   autoCurateIntervalHours: 24,
   lastAutoCurateAt: null,
   preferredMode: QuizSelectionMode.UnseenFirst,
+  networkSyncUrl: '',
+  autoNetworkSync: false,
+  lastSyncedAt: null,
 };
 
 export function normalizeQuestionHash(questionText: string): string {
@@ -37,26 +64,33 @@ export function normalizeQuestionHash(questionText: string): string {
     .toLowerCase();
 }
 
-function generateId(prefix = 'q'): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_QUESTIONS)) {
+      const oldVersion = event.oldVersion;
+      const tx = request.transaction;
+
+      if (oldVersion < 1 || !db.objectStoreNames.contains(STORE_QUESTIONS)) {
         const qStore = db.createObjectStore(STORE_QUESTIONS, {keyPath: 'id'});
         qStore.createIndex('category', 'category', {unique: false});
         qStore.createIndex('hash', 'hash', {unique: false});
         qStore.createIndex('shownCount', 'shownCount', {unique: false});
         qStore.createIndex('createdAt', 'createdAt', {unique: false});
+        qStore.createIndex('updatedAt', 'updatedAt', {unique: false});
+        qStore.createIndex('deletedAt', 'deletedAt', {unique: false});
+      } else if (oldVersion < 2 && tx) {
+        const qStore = tx.objectStore(STORE_QUESTIONS);
+        if (!qStore.indexNames.contains('updatedAt')) {
+          qStore.createIndex('updatedAt', 'updatedAt', {unique: false});
+        }
+        if (!qStore.indexNames.contains('deletedAt')) {
+          qStore.createIndex('deletedAt', 'deletedAt', {unique: false});
+        }
       }
+
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, {keyPath: 'id'});
       }
@@ -82,17 +116,88 @@ function txDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
+  record: KnowledgeQuestion;
+  changed: boolean;
+} {
+  let changed = false;
+  const updatedAt = raw.updatedAt || raw.createdAt || new Date().toISOString();
+  const revision = typeof raw.revision === 'number' && raw.revision >= 1 ? raw.revision : 1;
+  const originDeviceId = raw.originDeviceId || deviceId;
+  const deletedAt = raw.deletedAt === undefined ? null : raw.deletedAt;
+
+  if (
+    !raw.updatedAt ||
+    typeof raw.revision !== 'number' ||
+    !raw.originDeviceId ||
+    raw.deletedAt === undefined
+  ) {
+    changed = true;
+  }
+
+  return {
+    record: {
+      ...raw,
+      hash: raw.hash || normalizeQuestionHash(raw.questionText),
+      updatedAt,
+      revision,
+      originDeviceId,
+      deletedAt,
+    },
+    changed,
+  };
+}
+
+export function mergeTwoQuestions(
+  local: KnowledgeQuestion,
+  remote: KnowledgeQuestion
+): KnowledgeQuestion {
+  const localTime = Date.parse(local.updatedAt || local.createdAt) || 0;
+  const remoteTime = Date.parse(remote.updatedAt || remote.createdAt) || 0;
+  const remoteWinsContent =
+    remoteTime > localTime || (remoteTime === localTime && remote.revision > local.revision);
+
+  const primary = remoteWinsContent ? remote : local;
+
+  // Deterministic set-union of answerHistory by AnswerRecord.id
+  const historyMap = new Map<string, AnswerRecord>();
+  for (const h of local.answerHistory || []) historyMap.set(h.id, h);
+  for (const h of remote.answerHistory || []) historyMap.set(h.id, h);
+  const mergedHistory = Array.from(historyMap.values()).sort((a, b) =>
+    b.answeredAt.localeCompare(a.answeredAt)
+  );
+
+  const localLastShown = local.lastShownAt ? Date.parse(local.lastShownAt) : 0;
+  const remoteLastShown = remote.lastShownAt ? Date.parse(remote.lastShownAt) : 0;
+  const latestShown =
+    localLastShown >= remoteLastShown ? local.lastShownAt : remote.lastShownAt;
+
+  return {
+    ...primary,
+    id: local.id, // Preserve local store key
+    hash: primary.hash || normalizeQuestionHash(primary.questionText),
+    shownCount: Math.max(local.shownCount || 0, remote.shownCount || 0),
+    lastShownAt: latestShown ?? null,
+    answerHistory: mergedHistory,
+    updatedAt:
+      remoteTime >= localTime ? remote.updatedAt : local.updatedAt,
+    revision: Math.max(local.revision || 1, remote.revision || 1),
+  };
+}
+
 export async function initializeDatabase(): Promise<{
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
 }> {
   const db = await openDatabase();
+  const deviceId = getOrCreatePersistentDeviceId();
   const tx = db.transaction([STORE_QUESTIONS, STORE_META], 'readwrite');
   const qStore = tx.objectStore(STORE_QUESTIONS);
   const mStore = tx.objectStore(STORE_META);
 
-  const existingCount = await reqToPromise(qStore.count());
-  if (existingCount === 0) {
+  const existingAll = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
+
+  if (existingAll.length === 0) {
     const now = new Date().toISOString();
     for (const seed of SEED_QUESTIONS) {
       const item: KnowledgeQuestion = {
@@ -110,17 +215,36 @@ export async function initializeDatabase(): Promise<{
         lastShownAt: null,
         answerHistory: [],
         createdAt: now,
+        updatedAt: now,
+        revision: 1,
+        originDeviceId: deviceId,
+        deletedAt: null,
         origin: seed.origin ?? QuestionOrigin.Seed,
       };
       qStore.put(item);
     }
+  } else {
+    // Seamless v1 -> v2 record migration preserving all user data
+    for (const item of existingAll) {
+      const migrated = upgradeQuestionShape(item, deviceId);
+      if (migrated.changed) {
+        qStore.put(migrated.record);
+      }
+    }
   }
 
-  let meta = await reqToPromise(mStore.get('primary')) as UserKnowledgeMeta | undefined;
-  if (!meta) {
-    meta = {...DEFAULT_META};
-    mStore.put(meta);
-  }
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
+  const meta: UserKnowledgeMeta = {
+    ...DEFAULT_META,
+    ...rawMeta,
+    id: 'primary',
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    deviceId: rawMeta?.deviceId && rawMeta.deviceId !== 'local-node' ? rawMeta.deviceId : deviceId,
+    networkSyncUrl: rawMeta?.networkSyncUrl ?? '',
+    autoNetworkSync: rawMeta?.autoNetworkSync ?? false,
+    lastSyncedAt: rawMeta?.lastSyncedAt ?? null,
+  };
+  mStore.put(meta);
 
   await txDone(tx);
   const questions = await getAllQuestions();
@@ -133,24 +257,52 @@ export async function getAllQuestions(): Promise<KnowledgeQuestion[]> {
   const store = tx.objectStore(STORE_QUESTIONS);
   const all = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
   await txDone(tx);
-  return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return all
+    .filter((q) => !q.deletedAt)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function getAllQuestionsIncludingDeleted(): Promise<KnowledgeQuestion[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_QUESTIONS, 'readonly');
+  const store = tx.objectStore(STORE_QUESTIONS);
+  const all = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
+  await txDone(tx);
+  return all;
+}
+
+export async function getPendingSyncChanges(sinceIso: string | null): Promise<KnowledgeQuestion[]> {
+  const all = await getAllQuestionsIncludingDeleted();
+  if (!sinceIso) return all;
+  const sinceMs = Date.parse(sinceIso) || 0;
+  return all.filter((q) => (Date.parse(q.updatedAt || q.createdAt) || 0) > sinceMs);
 }
 
 export async function getMetaStats(): Promise<UserKnowledgeMeta> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readonly');
   const store = tx.objectStore(STORE_META);
-  const meta = (await reqToPromise(store.get('primary'))) as UserKnowledgeMeta | undefined;
+  const raw = (await reqToPromise(store.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
   await txDone(tx);
-  return meta ?? {...DEFAULT_META};
+  return {
+    ...DEFAULT_META,
+    ...raw,
+    deviceId: raw?.deviceId || getOrCreatePersistentDeviceId(),
+  };
 }
 
 export async function updateMetaStats(patch: Partial<UserKnowledgeMeta>): Promise<UserKnowledgeMeta> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readwrite');
   const store = tx.objectStore(STORE_META);
-  const current = ((await reqToPromise(store.get('primary'))) as UserKnowledgeMeta | undefined) ?? {...DEFAULT_META};
-  const updated: UserKnowledgeMeta = {...current, ...patch, id: 'primary'};
+  const current = ((await reqToPromise(store.get('primary'))) as Partial<UserKnowledgeMeta> | undefined) ?? {};
+  const updated: UserKnowledgeMeta = {
+    ...DEFAULT_META,
+    ...current,
+    ...patch,
+    id: 'primary',
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+  };
   store.put(updated);
   await txDone(tx);
   return updated;
@@ -161,14 +313,17 @@ export async function incrementQuestionShown(questionId: string): Promise<Knowle
   const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
   const store = tx.objectStore(STORE_QUESTIONS);
   const q = (await reqToPromise(store.get(questionId))) as KnowledgeQuestion | undefined;
-  if (!q) {
+  if (!q || q.deletedAt) {
     await txDone(tx);
     return null;
   }
+  const now = new Date().toISOString();
   const updated: KnowledgeQuestion = {
     ...q,
     shownCount: q.shownCount + 1,
-    lastShownAt: new Date().toISOString(),
+    lastShownAt: now,
+    updatedAt: now,
+    revision: (q.revision || 1) + 1,
   };
   store.put(updated);
   await txDone(tx);
@@ -200,24 +355,33 @@ export async function recordQuestionAnswer(
     throw new Error('سوال مورد نظر در دیتابیس یافت نشد');
   }
 
-  const meta = ((await reqToPromise(mStore.get('primary'))) as UserKnowledgeMeta | undefined) ?? {...DEFAULT_META};
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
+  const meta: UserKnowledgeMeta = {
+    ...DEFAULT_META,
+    ...rawMeta,
+    deviceId: rawMeta?.deviceId || getOrCreatePersistentDeviceId(),
+  };
 
   const isCorrect = selectedIndex === q.correctIndex;
   const newStreak = isCorrect ? meta.currentStreak + 1 : 0;
   const pointsEarned = isCorrect ? getPointsForDifficulty(q.difficulty, newStreak) : 0;
+  const now = new Date().toISOString();
 
   const answerRecord: AnswerRecord = {
     id: generateId('ans'),
-    answeredAt: new Date().toISOString(),
+    answeredAt: now,
     selectedIndex,
     correctIndex: q.correctIndex,
     isCorrect,
     pointsEarned,
+    deviceId: meta.deviceId,
   };
 
   const updatedQuestion: KnowledgeQuestion = {
     ...q,
     answerHistory: [answerRecord, ...q.answerHistory],
+    updatedAt: now,
+    revision: (q.revision || 1) + 1,
   };
 
   const updatedMeta: UserKnowledgeMeta = {
@@ -265,14 +429,18 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
   skippedDuplicates: number;
 }> {
   const db = await openDatabase();
+  const deviceId = getOrCreatePersistentDeviceId();
   const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
   const store = tx.objectStore(STORE_QUESTIONS);
   const existing = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
 
-  const knownHashes = new Set(existing.map((item) => item.hash));
+  const byHash = new Map<string, KnowledgeQuestion>();
+  for (const item of existing) {
+    byHash.set(item.hash, item);
+  }
+
   const added: KnowledgeQuestion[] = [];
   let skippedDuplicates = 0;
-
   const now = new Date().toISOString();
 
   for (const input of inputs) {
@@ -281,11 +449,12 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
       continue;
     }
     const hash = normalizeQuestionHash(cleanText);
-    if (knownHashes.has(hash)) {
+    const existingItem = byHash.get(hash);
+
+    if (existingItem && !existingItem.deletedAt) {
       skippedDuplicates += 1;
       continue;
     }
-    knownHashes.add(hash);
 
     const safeCorrectIndex =
       Number.isInteger(input.correctIndex) && input.correctIndex >= 0 && input.correctIndex <= 3
@@ -306,7 +475,7 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
         : shuffleOptionsWithIndex(cleanOptions, safeCorrectIndex);
 
     const record: KnowledgeQuestion = {
-      id: generateId('q'),
+      id: existingItem ? existingItem.id : generateId('q'),
       hash,
       category: Object.values(QuestionCategory).includes(input.category)
         ? input.category
@@ -321,13 +490,18 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
       difficulty: Object.values(DifficultyLevel).includes(input.difficulty)
         ? input.difficulty
         : DifficultyLevel.Medium,
-      shownCount: 0,
-      lastShownAt: null,
-      answerHistory: [],
-      createdAt: now,
+      shownCount: existingItem ? existingItem.shownCount : 0,
+      lastShownAt: existingItem ? existingItem.lastShownAt : null,
+      answerHistory: existingItem ? existingItem.answerHistory : [],
+      createdAt: existingItem ? existingItem.createdAt : now,
+      updatedAt: now,
+      revision: existingItem ? (existingItem.revision || 1) + 1 : 1,
+      originDeviceId: deviceId,
+      deletedAt: null,
       origin,
     };
 
+    byHash.set(hash, record);
     store.put(record);
     added.push(record);
   }
@@ -346,7 +520,12 @@ export async function correctQuestionRecord(
   const mStore = tx.objectStore(STORE_META);
 
   const existing = (await reqToPromise(qStore.get(updated.id))) as KnowledgeQuestion | undefined;
-  const meta = ((await reqToPromise(mStore.get('primary'))) as UserKnowledgeMeta | undefined) ?? {...DEFAULT_META};
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
+  const meta: UserKnowledgeMeta = {
+    ...DEFAULT_META,
+    ...rawMeta,
+    deviceId: rawMeta?.deviceId || getOrCreatePersistentDeviceId(),
+  };
 
   let nextHistory = updated.answerHistory;
   let nextMeta: UserKnowledgeMeta = meta;
@@ -388,6 +567,7 @@ export async function correctQuestionRecord(
     };
   }
 
+  const now = new Date().toISOString();
   const clean: KnowledgeQuestion = {
     ...updated,
     questionText: updated.questionText.trim(),
@@ -402,6 +582,10 @@ export async function correctQuestionRecord(
     sourceUrl: updated.sourceUrl?.trim() || undefined,
     hash: normalizeQuestionHash(updated.questionText),
     answerHistory: nextHistory,
+    updatedAt: now,
+    revision: (existing?.revision ?? updated.revision ?? 1) + 1,
+    originDeviceId: updated.originDeviceId || meta.deviceId,
+    deletedAt: updated.deletedAt ?? null,
   };
 
   qStore.put(clean);
@@ -414,8 +598,66 @@ export async function deleteQuestionRecord(questionId: string): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
   const store = tx.objectStore(STORE_QUESTIONS);
-  store.delete(questionId);
+  const existing = (await reqToPromise(store.get(questionId))) as KnowledgeQuestion | undefined;
+  if (existing) {
+    const now = new Date().toISOString();
+    // Soft-delete tombstone for network synchronization integrity
+    store.put({
+      ...existing,
+      deletedAt: now,
+      updatedAt: now,
+      revision: (existing.revision || 1) + 1,
+    });
+  }
   await txDone(tx);
+}
+
+export async function applyRemoteSyncChanges(
+  remoteQuestions: KnowledgeQuestion[]
+): Promise<{inserted: number; merged: number}> {
+  if (!remoteQuestions || remoteQuestions.length === 0) {
+    return {inserted: 0, merged: 0};
+  }
+
+  const db = await openDatabase();
+  const deviceId = getOrCreatePersistentDeviceId();
+  const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_QUESTIONS);
+  const existing = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
+
+  const byId = new Map<string, KnowledgeQuestion>();
+  const byHash = new Map<string, KnowledgeQuestion>();
+  for (const item of existing) {
+    byId.set(item.id, item);
+    byHash.set(item.hash, item);
+  }
+
+  let inserted = 0;
+  let merged = 0;
+
+  for (const rawRemote of remoteQuestions) {
+    if (!rawRemote.questionText || !Array.isArray(rawRemote.options) || rawRemote.options.length !== 4) {
+      continue;
+    }
+    const {record: remote} = upgradeQuestionShape(rawRemote, rawRemote.originDeviceId || deviceId);
+    const local = byId.get(remote.id) ?? byHash.get(remote.hash);
+
+    if (!local) {
+      store.put(remote);
+      byId.set(remote.id, remote);
+      byHash.set(remote.hash, remote);
+      inserted += 1;
+    } else {
+      const combined = mergeTwoQuestions(local, remote);
+      store.put(combined);
+      byId.set(combined.id, combined);
+      byHash.set(combined.hash, combined);
+      merged += 1;
+    }
+  }
+
+  await txDone(tx);
+  return {inserted, merged};
 }
 
 export function selectNextQuestion(
@@ -428,6 +670,7 @@ export function selectNextQuestion(
   }
 ): {question: KnowledgeQuestion | null; fallbackReason?: string} {
   let pool = questions.filter((q) => {
+    if (q.deletedAt) return false;
     if (options.category !== 'ALL' && q.category !== options.category) return false;
     if (options.difficulty && options.difficulty !== 'ALL' && q.difficulty !== options.difficulty) {
       return false;
@@ -477,11 +720,15 @@ export function selectNextQuestion(
 }
 
 export async function exportFullBackup(): Promise<KnowledgeBackupPayload> {
-  const [questions, meta] = await Promise.all([getAllQuestions(), getMetaStats()]);
+  const [questions, meta] = await Promise.all([
+    getAllQuestionsIncludingDeleted(),
+    getMetaStats(),
+  ]);
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     appName: 'دانانما',
+    deviceId: meta.deviceId,
     meta,
     questions,
   };
@@ -496,6 +743,7 @@ export async function restoreFromBackup(
   }
 
   const db = await openDatabase();
+  const deviceId = getOrCreatePersistentDeviceId();
   const tx = db.transaction([STORE_QUESTIONS, STORE_META], 'readwrite');
   const qStore = tx.objectStore(STORE_QUESTIONS);
   const mStore = tx.objectStore(STORE_META);
@@ -506,14 +754,18 @@ export async function restoreFromBackup(
   if (strategy === 'replace') {
     await reqToPromise(qStore.clear());
     for (const q of payload.questions) {
-      qStore.put({
-        ...q,
-        hash: q.hash || normalizeQuestionHash(q.questionText),
-      });
+      const {record} = upgradeQuestionShape(q, deviceId);
+      qStore.put(record);
       added += 1;
     }
     if (payload.meta) {
-      mStore.put({...DEFAULT_META, ...payload.meta, id: 'primary'});
+      mStore.put({
+        ...DEFAULT_META,
+        ...payload.meta,
+        id: 'primary',
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        deviceId,
+      });
     }
   } else {
     const existing = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
@@ -522,28 +774,20 @@ export async function restoreFromBackup(
       byHash.set(item.hash, item);
     }
 
-    for (const incoming of payload.questions) {
-      if (!incoming.questionText || !Array.isArray(incoming.options) || incoming.options.length !== 4) {
+    for (const rawIncoming of payload.questions) {
+      if (!rawIncoming.questionText || !Array.isArray(rawIncoming.options) || rawIncoming.options.length !== 4) {
         continue;
       }
-      const hash = incoming.hash || normalizeQuestionHash(incoming.questionText);
-      const current = byHash.get(hash);
+      const {record: incoming} = upgradeQuestionShape(rawIncoming, deviceId);
+      const current = byHash.get(incoming.hash);
       if (!current) {
-        qStore.put({...incoming, hash});
+        qStore.put(incoming);
+        byHash.set(incoming.hash, incoming);
         added += 1;
       } else {
-        // Merge history & keep max exposure count
-        const knownAnswerIds = new Set(current.answerHistory.map((a) => a.id));
-        const extraHistory = (incoming.answerHistory || []).filter((a) => !knownAnswerIds.has(a.id));
-        const mergedHistory = [...current.answerHistory, ...extraHistory].sort((a, b) =>
-          b.answeredAt.localeCompare(a.answeredAt)
-        );
-        const mergedQuestion: KnowledgeQuestion = {
-          ...current,
-          shownCount: Math.max(current.shownCount, incoming.shownCount || 0),
-          answerHistory: mergedHistory,
-        };
-        qStore.put(mergedQuestion);
+        const combined = mergeTwoQuestions(current, incoming);
+        qStore.put(combined);
+        byHash.set(combined.hash, combined);
         merged += 1;
       }
     }
@@ -553,3 +797,18 @@ export async function restoreFromBackup(
   const finalList = await getAllQuestions();
   return {added, merged, total: finalList.length};
 }
+
+export const indexedDbRepository: IKnowledgeRepository = {
+  initialize: initializeDatabase,
+  getActiveQuestions: getAllQuestions,
+  getAllQuestionsForSync: getAllQuestionsIncludingDeleted,
+  getMeta: getMetaStats,
+  updateMeta: updateMetaStats,
+  incrementShown: incrementQuestionShown,
+  recordAnswer: recordQuestionAnswer,
+  addQuestions: addQuestionsDeduplicated,
+  correctQuestion: correctQuestionRecord,
+  softDeleteQuestion: deleteQuestionRecord,
+  exportBackup: exportFullBackup,
+  restoreBackup: restoreFromBackup,
+};

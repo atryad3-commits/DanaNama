@@ -1,3 +1,5 @@
+export const CURRENT_SCHEMA_VERSION = 2;
+
 export enum QuestionCategory {
   History = 'تاریخ و تمدن',
   ScienceTech = 'علوم و فناوری',
@@ -43,6 +45,7 @@ export interface AnswerRecord {
   correctIndex: number;
   isCorrect: boolean;
   pointsEarned: number;
+  deviceId?: string;
 }
 
 export interface KnowledgeQuestion {
@@ -61,6 +64,10 @@ export interface KnowledgeQuestion {
   lastShownAt: string | null;
   answerHistory: AnswerRecord[];
   createdAt: string;
+  updatedAt: string;
+  revision: number;
+  originDeviceId: string;
+  deletedAt: string | null;
   origin: QuestionOrigin;
 }
 
@@ -79,6 +86,8 @@ export interface NewQuestionInput {
 
 export interface UserKnowledgeMeta {
   id: 'primary';
+  schemaVersion: number;
+  deviceId: string;
   totalScore: number;
   currentStreak: number;
   bestStreak: number;
@@ -88,12 +97,38 @@ export interface UserKnowledgeMeta {
   autoCurateIntervalHours: number;
   lastAutoCurateAt: string | null;
   preferredMode: QuizSelectionMode;
+  networkSyncUrl: string;
+  autoNetworkSync: boolean;
+  lastSyncedAt: string | null;
 }
 
 export interface KnowledgeBackupPayload {
   schemaVersion: number;
   exportedAt: string;
   appName: string;
+  deviceId?: string;
   meta: UserKnowledgeMeta;
   questions: KnowledgeQuestion[];
+}
+
+export interface SyncNodeInfo {
+  serverNodeId: string;
+  schemaVersion: number;
+  totalQuestions: number;
+  activeQuestions: number;
+  lastUpdatedAt: string | null;
+}
+
+export interface SyncExchangeResponse {
+  serverNodeId: string;
+  serverTime: string;
+  schemaVersion: number;
+  remoteChanges: KnowledgeQuestion[];
+  stats: {
+    receivedFromClient: number;
+    acceptedOnServer: number;
+    mergedOnServer: number;
+    sentToClient: number;
+    serverTotalQuestions: number;
+  };
 }

@@ -7,19 +7,12 @@ import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControl
 import {QuizStage} from './components/QuizStage';
 import {
   DEFAULT_META,
-  addQuestionsDeduplicated,
-  correctQuestionRecord,
-  deleteQuestionRecord,
-  exportFullBackup,
   getAllQuestions,
   getMetaStats,
-  incrementQuestionShown,
-  initializeDatabase,
-  recordQuestionAnswer,
-  restoreFromBackup,
+  indexedDbRepository,
   selectNextQuestion,
-  updateMetaStats,
 } from './db/indexedDb';
+import {runBidirectionalNetworkSync, SyncReport} from './storage/networkSync';
 import {
   AnswerRecord,
   CurationMethod,
@@ -54,6 +47,27 @@ export default function App() {
   const [autoCurateBanner, setAutoCurateBanner] = useState<string | null>(null);
 
   const autoCurateAttemptedRef = useRef(false);
+  const autoSyncTimerRef = useRef<number | null>(null);
+
+  const scheduleAutoNetworkSync = useCallback((enabled: boolean) => {
+    if (!enabled || typeof navigator === 'undefined' || !navigator.onLine) return;
+    if (autoSyncTimerRef.current) {
+      window.clearTimeout(autoSyncTimerRef.current);
+    }
+    autoSyncTimerRef.current = window.setTimeout(async () => {
+      try {
+        await runBidirectionalNetworkSync();
+        const [refreshedQuestions, refreshedMeta] = await Promise.all([
+          getAllQuestions(),
+          getMetaStats(),
+        ]);
+        setQuestions(refreshedQuestions);
+        setMeta(refreshedMeta);
+      } catch {
+        // Silent background sync retry on next change or manual sync
+      }
+    }, 1500);
+  }, []);
 
   const presentQuestion = useCallback(
     async (
@@ -75,7 +89,7 @@ export default function App() {
         return;
       }
 
-      const updated = await incrementQuestionShown(target.question.id);
+      const updated = await indexedDbRepository.incrementShown(target.question.id);
       if (updated) {
         setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
         setCurrentQuestionId(updated.id);
@@ -120,14 +134,15 @@ export default function App() {
         })
       );
 
-      const stored = await addQuestionsDeduplicated(incoming);
-      const refreshed = await getAllQuestions();
+      const stored = await indexedDbRepository.addQuestions(incoming);
+      const refreshed = await indexedDbRepository.getActiveQuestions();
       setQuestions(refreshed);
 
-      const updatedMeta = await updateMetaStats({
+      const updatedMeta = await indexedDbRepository.updateMeta({
         lastAutoCurateAt: new Date().toISOString(),
       });
       setMeta(updatedMeta);
+      scheduleAutoNetworkSync(updatedMeta.autoNetworkSync);
 
       return {
         added: stored.added,
@@ -135,15 +150,16 @@ export default function App() {
         groundingSources: data.groundingSources ?? [],
       };
     },
-    [questions]
+    [questions, scheduleAutoNetworkSync]
   );
 
-  // Initial database bootstrap & first random question
+  // Initial database bootstrap & schema migration + first random question
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const {questions: initialQuestions, meta: initialMeta} = await initializeDatabase();
+        const {questions: initialQuestions, meta: initialMeta} =
+          await indexedDbRepository.initialize();
         if (cancelled) return;
         setQuestions(initialQuestions);
         setMeta(initialMeta);
@@ -197,7 +213,9 @@ export default function App() {
           );
         }
       } catch {
-        const updated = await updateMetaStats({lastAutoCurateAt: new Date().toISOString()});
+        const updated = await indexedDbRepository.updateMeta({
+          lastAutoCurateAt: new Date().toISOString(),
+        });
         setMeta(updated);
       }
     }, 2500);
@@ -217,9 +235,10 @@ export default function App() {
     questionId: string,
     optionIndex: number
   ): Promise<AnswerRecord> => {
-    const res = await recordQuestionAnswer(questionId, optionIndex);
+    const res = await indexedDbRepository.recordAnswer(questionId, optionIndex);
     setQuestions((prev) => prev.map((q) => (q.id === res.question.id ? res.question : q)));
     setMeta(res.meta);
+    scheduleAutoNetworkSync(res.meta.autoNetworkSync);
     return res.answerRecord;
   };
 
@@ -227,9 +246,10 @@ export default function App() {
     updated: KnowledgeQuestion,
     recalculatePastAnswers: boolean
   ) => {
-    const res = await correctQuestionRecord(updated, recalculatePastAnswers);
+    const res = await indexedDbRepository.correctQuestion(updated, recalculatePastAnswers);
     setQuestions((prev) => prev.map((q) => (q.id === res.question.id ? res.question : q)));
     setMeta(res.meta);
+    scheduleAutoNetworkSync(res.meta.autoNetworkSync);
   };
 
   const handleNextQuestion = async () => {
@@ -266,7 +286,7 @@ export default function App() {
 
   const handleChangeMode = async (mode: QuizSelectionMode) => {
     setSelectionMode(mode);
-    const updatedMeta = await updateMetaStats({preferredMode: mode});
+    const updatedMeta = await indexedDbRepository.updateMeta({preferredMode: mode});
     setMeta(updatedMeta);
     await presentQuestion(
       questions,
@@ -295,23 +315,25 @@ export default function App() {
   };
 
   const handleDeleteQuestion = async (questionId: string) => {
-    await deleteQuestionRecord(questionId);
-    const refreshed = await getAllQuestions();
+    await indexedDbRepository.softDeleteQuestion(questionId);
+    const refreshed = await indexedDbRepository.getActiveQuestions();
     setQuestions(refreshed);
+    scheduleAutoNetworkSync(meta.autoNetworkSync);
     if (currentQuestionId === questionId) {
       await presentQuestion(refreshed, selectedCategory, selectedDifficulty, selectionMode, null);
     }
   };
 
   const handleAddManualQuestions = async (inputs: NewQuestionInput[]) => {
-    const res = await addQuestionsDeduplicated(inputs);
-    const refreshed = await getAllQuestions();
+    const res = await indexedDbRepository.addQuestions(inputs);
+    const refreshed = await indexedDbRepository.getActiveQuestions();
     setQuestions(refreshed);
+    scheduleAutoNetworkSync(meta.autoNetworkSync);
     return res;
   };
 
   const handleToggleAutoCurate = async (enabled: boolean) => {
-    const updated = await updateMetaStats({
+    const updated = await indexedDbRepository.updateMeta({
       autoCurateEnabled: enabled,
       lastAutoCurateAt:
         enabled && !meta.lastAutoCurateAt ? new Date().toISOString() : meta.lastAutoCurateAt,
@@ -319,14 +341,42 @@ export default function App() {
     setMeta(updated);
   };
 
+  const handleRunNetworkSync = async (customServerUrl?: string): Promise<SyncReport> => {
+    const report = await runBidirectionalNetworkSync(customServerUrl);
+    const [refreshedQuestions, refreshedMeta] = await Promise.all([
+      indexedDbRepository.getActiveQuestions(),
+      indexedDbRepository.getMeta(),
+    ]);
+    setQuestions(refreshedQuestions);
+    setMeta(refreshedMeta);
+    if (!currentQuestionId && refreshedQuestions.length > 0) {
+      await presentQuestion(
+        refreshedQuestions,
+        selectedCategory,
+        selectedDifficulty,
+        selectionMode,
+        null
+      );
+    }
+    return report;
+  };
+
+  const handleToggleAutoSync = async (enabled: boolean) => {
+    const updated = await indexedDbRepository.updateMeta({autoNetworkSync: enabled});
+    setMeta(updated);
+    if (enabled) {
+      scheduleAutoNetworkSync(true);
+    }
+  };
+
   const handleRestoreBackup = async (
     payload: KnowledgeBackupPayload,
     strategy: 'merge' | 'replace'
   ) => {
-    const res = await restoreFromBackup(payload, strategy);
+    const res = await indexedDbRepository.restoreBackup(payload, strategy);
     const [refreshedQuestions, refreshedMeta] = await Promise.all([
-      getAllQuestions(),
-      getMetaStats(),
+      indexedDbRepository.getActiveQuestions(),
+      indexedDbRepository.getMeta(),
     ]);
     setQuestions(refreshedQuestions);
     setMeta(refreshedMeta);
@@ -423,7 +473,7 @@ export default function App() {
                   : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
               }`}
             >
-              پشتیبان و نصب
+              شبکه و پشتیبان
             </button>
           </nav>
 
@@ -493,8 +543,10 @@ export default function App() {
           <BackupSettingsView
             questions={questions}
             meta={meta}
-            onExportBackup={exportFullBackup}
+            onExportBackup={indexedDbRepository.exportBackup}
             onRestoreBackup={handleRestoreBackup}
+            onRunNetworkSync={handleRunNetworkSync}
+            onToggleAutoSync={handleToggleAutoSync}
           />
         )}
       </main>
@@ -503,7 +555,7 @@ export default function App() {
         <div className="mx-auto max-w-[1200px] flex flex-wrap items-center justify-between gap-4">
           <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
           <span className="tabular-nums">
-            ذخیره‌سازی دائمی محلی ({formatPersianNumber(questions.length)} پرسش)
+            دیتابیس نسخه {formatPersianNumber(meta.schemaVersion)} ({formatPersianNumber(questions.length)} پرسش فعال)
           </span>
         </div>
       </footer>

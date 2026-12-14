@@ -4,17 +4,24 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  Loader2,
   Monitor,
+  Network,
+  RefreshCw,
   Upload,
 } from 'lucide-react';
-import {usePWAInstall} from '../hooks/usePWAInstall';
+import {useOnlineStatus, usePWAInstall} from '../hooks/usePWAInstall';
+import {httpSyncTransport, SyncReport} from '../storage/networkSync';
 import {
+  CURRENT_SCHEMA_VERSION,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  SyncNodeInfo,
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {
   downloadTextFile,
+  formatPersianDate,
   formatPersianNumber,
   parseImportedQuestionsText,
   questionsToCsv,
@@ -28,6 +35,8 @@ interface BackupSettingsViewProps {
     payload: KnowledgeBackupPayload,
     strategy: 'merge' | 'replace'
   ) => Promise<{added: number; merged: number; total: number}>;
+  onRunNetworkSync: (customServerUrl?: string) => Promise<SyncReport>;
+  onToggleAutoSync: (enabled: boolean) => Promise<void>;
 }
 
 export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
@@ -35,26 +44,67 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   meta,
   onExportBackup,
   onRestoreBackup,
+  onRunNetworkSync,
+  onToggleAutoSync,
 }) => {
   const {isInstallable, isInstalled, install} = usePWAInstall();
+  const isOnline = useOnlineStatus();
+
   const [restoreStrategy, setRestoreStrategy] = useState<'merge' | 'replace'>('merge');
   const [statusMessage, setStatusMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(
     null
   );
 
+  // Network sync state
+  const [serverUrlInput, setServerUrlInput] = useState(meta.networkSyncUrl || '');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isPinging, setIsPinging] = useState(false);
+  const [serverInfo, setServerInfo] = useState<SyncNodeInfo | null>(null);
+  const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
   const totalExposures = questions.reduce((sum, q) => sum + q.shownCount, 0);
+
+  const handlePingServer = async () => {
+    setIsPinging(true);
+    setSyncError(null);
+    try {
+      const info = await httpSyncTransport.ping(serverUrlInput);
+      setServerInfo(info);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'خطا در بررسی وضعیت سرور');
+    } finally {
+      setIsPinging(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setIsSyncing(true);
+    setSyncError(null);
+    setSyncReport(null);
+    try {
+      const report = await onRunNetworkSync(serverUrlInput);
+      setSyncReport(report);
+      const info = await httpSyncTransport.ping(serverUrlInput).catch(() => null);
+      if (info) setServerInfo(info);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'خطا در همگام‌سازی شبکه');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const handleDownloadJsonBackup = async () => {
     const payload = await onExportBackup();
     const dateStamp = new Date().toISOString().slice(0, 10);
     downloadTextFile(
-      `dananama-backup-${dateStamp}.json`,
+      `dananama-backup-v${CURRENT_SCHEMA_VERSION}-${dateStamp}.json`,
       JSON.stringify(payload, null, 2),
       'application/json;charset=utf-8'
     );
     setStatusMessage({
       type: 'ok',
-      text: 'فایل پشتیبان کامل (شامل تمامی سوالات، تعداد نمایش و سابقه پاسخ‌ها) آماده دانلود شد.',
+      text: 'فایل پشتیبان کامل (شامل تمامی سوالات، تعداد نمایش، سابقه پاسخ‌ها و شناسه همگام‌سازی) آماده دانلود شد.',
     });
   };
 
@@ -101,12 +151,135 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
     <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-8">
       <div className="pb-4 border-b border-[#E5E0D5]">
         <h1 className="font-serif text-2xl font-bold text-[#1C1917]">
-          پشتیبان‌گیری دائمی و نصب روی ویندوز
+          معماری شبکه، همگام‌سازی و پشتیبان‌گیری
         </h1>
         <p className="mt-1 text-sm text-[#57534E]">
-          نگهداری امن داده‌های محلی IndexedDB، دریافت نسخه پشتیبان روی سیستم و مدیریت اپلیکیشن دسکتاپ ویندوز
+          دیتابیس نسخه‌بندی‌شده (Schema v{formatPersianNumber(CURRENT_SCHEMA_VERSION)}) با قابلیت ارتقای خودکار، همگام‌سازی دوطرفه در شبکه محلی/سرور و خروجی کامل
         </p>
       </div>
+
+      {/* Network Sync & Multi-Device Architecture Panel */}
+      <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E5E0D5]">
+          <div className="flex items-center gap-2.5">
+            <Network className="w-5 h-5 text-[#1E3A8A]" aria-hidden="true" />
+            <h2 className="font-serif text-lg font-bold text-[#1C1917]">
+              همگام‌سازی شبکه و اتصال کلاینت-سرور
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
+            <span>
+              شناسه گره محلی: <span className="font-mono text-[#1C1917]">{meta.deviceId}</span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              نسخه اسکیما: <span className="font-mono text-[#1C1917]">v{meta.schemaVersion}</span>
+            </span>
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-[#57534E]">
+          تمامی رکوردها دارای شناسه یکتا، شماره بازبینی (Revision)، زمان آخرین ویرایش و نشانگر حذف منطقی (Tombstone) هستند. با همگام‌سازی دوطرفه، سوالات جدید، اصلاحات پاسخ، تعداد نمایش و تاریخچه پاسخ‌ها بدون تداخل میان چند رایانه ویندوزی روی شبکه همگام می‌شوند.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-6">
+            <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="sync-server-url">
+              نشانی سرور شبکه (خالی = سرور فعلی برنامه؛ یا مثلاً http://192.168.1.10:3000)
+            </label>
+            <input
+              id="sync-server-url"
+              type="url"
+              dir="ltr"
+              value={serverUrlInput}
+              onChange={(e) => setServerUrlInput(e.target.value)}
+              placeholder="پیش‌فرض: سرور میزبان فعلی"
+              className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-left text-[#1C1917]"
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <button
+              type="button"
+              disabled={isPinging || !isOnline}
+              onClick={() => void handlePingServer()}
+              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-4 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {isPinging ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Network className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>بررسی اتصال سرور</span>
+            </button>
+          </div>
+
+          <div className="md:col-span-3">
+            <button
+              type="button"
+              disabled={isSyncing || !isOnline}
+              onClick={() => void handleSyncNow()}
+              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 text-xs font-medium text-white hover:bg-[#172E6E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {isSyncing ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>همگام‌سازی دوطرفه</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+          <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[#1C1917] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={meta.autoNetworkSync}
+              onChange={(e) => void onToggleAutoSync(e.target.checked)}
+              className="h-4 w-4 accent-[#1E3A8A] rounded cursor-pointer"
+            />
+            <span>همگام‌سازی خودکار با سرور پس از تغییرات و ثبت پاسخ (در حالت آنلاین)</span>
+          </label>
+          <span className="text-xs text-[#78716C] tabular-nums">
+            آخرین همگام‌سازی: {formatPersianDate(meta.lastSyncedAt)}
+          </span>
+        </div>
+
+        {syncError && (
+          <div className="rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B]">
+            {syncError}
+          </div>
+        )}
+
+        {serverInfo && (
+          <div className="rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-4 flex flex-wrap items-center justify-between gap-4 text-xs text-[#44403C]">
+            <div>
+              <span>گره سرور: </span>
+              <span className="font-mono font-semibold text-[#1C1917]">{serverInfo.serverNodeId}</span>
+            </div>
+            <div className="tabular-nums">
+              سوالات فعال در سرور: <strong>{formatPersianNumber(serverInfo.activeQuestions)}</strong>
+            </div>
+            <div className="tabular-nums">
+              آخرین بروزرسانی سرور: {formatPersianDate(serverInfo.lastUpdatedAt)}
+            </div>
+          </div>
+        )}
+
+        {syncReport && (
+          <div className="rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-4 py-3 text-xs text-[#14532D] flex flex-wrap items-center gap-3">
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">
+              همگام‌سازی با گره <span className="font-mono">{syncReport.serverNodeId}</span> انجام شد —
+              ارسال‌شده: {formatPersianNumber(syncReport.pushedCount)} · دریافت جدید:{' '}
+              {formatPersianNumber(syncReport.pulledInserted)} · ادغام‌شده:{' '}
+              {formatPersianNumber(syncReport.pulledMerged)} · کل سوالات سرور:{' '}
+              {formatPersianNumber(syncReport.serverTotalQuestions)}
+            </span>
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Windows PWA Installation Panel */}
@@ -180,7 +353,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
           </div>
 
           <p className="text-xs leading-relaxed text-[#57534E]">
-            تمام سوالات، امتیازات، تعداد دفعات نمایش هر سوال و سابقه پاسخ‌های قبلی شما در دیتابیس محلی IndexedDB ذخیره می‌شوند. برای اطمینان همیشگی یا انتقال به رایانه دیگر، می‌توانید نسخه پشتیبان بگیرید.
+            تمام سوالات، امتیازات، تعداد دفعات نمایش هر سوال و سابقه پاسخ‌های قبلی شما در دیتابیس محلی IndexedDB ذخیره می‌شوند و در فرمت استاندارد قابل ارتقا (Schema v{formatPersianNumber(CURRENT_SCHEMA_VERSION)}) قابل خروجی گرفتن هستند.
           </p>
 
           <div className="flex flex-wrap gap-3">
