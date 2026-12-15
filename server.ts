@@ -92,6 +92,90 @@ function isQuotaExhaustedError(err: unknown): boolean {
   return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota');
 }
 
+function normalizeQuestionHashServer(questionText: string): string {
+  return questionText
+    .trim()
+    .replace(/[\u200c\u200f\s]+/g, ' ')
+    .replace(/[؟?!.,،؛:«»"']/g, '')
+    .toLowerCase();
+}
+
+function sanitizeServerHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  headers: Record<string, string> = {},
+  timeoutMs = 8500
+): Promise<T | null> {
+  try {
+    const res = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), Math.max(1, items.length));
+
+  async function runWorker() {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({length: workerCount}, () => runWorker()));
+  return results;
+}
+
+function deduplicateQuestions(
+  candidates: CuratedQuestionOut[],
+  excludeHashSet: Set<string>,
+  limit: number
+): {items: CuratedQuestionOut[]; filteredCount: number} {
+  const items: CuratedQuestionOut[] = [];
+  const seen = new Set<string>(excludeHashSet);
+  let filteredCount = 0;
+
+  for (const q of candidates) {
+    const hash = normalizeQuestionHashServer(q.questionText);
+    if (!hash || seen.has(hash)) {
+      filteredCount += 1;
+      continue;
+    }
+    seen.add(hash);
+    items.push(q);
+    if (items.length >= limit) break;
+  }
+
+  return {items, filteredCount};
+}
+
 function normalizeModelQuestions(
   rawList: unknown,
   requestedCategory: string,
@@ -110,6 +194,7 @@ function normalizeModelQuestions(
       ? q.options.map((o) => String(o).trim()).filter(Boolean)
       : [];
     if (qText.length < 8 || opts.length !== 4) continue;
+    if (new Set(opts.map((o) => o.toLowerCase())).size < 4) continue;
 
     const rawIdx = typeof q.correctIndex === 'number' ? Math.trunc(q.correctIndex) : 0;
     const safeIdx = rawIdx >= 0 && rawIdx <= 3 ? rawIdx : 0;
@@ -132,9 +217,7 @@ function normalizeModelQuestions(
         : 'متوسط';
 
     const srcUrl =
-      typeof q.sourceUrl === 'string' && q.sourceUrl.startsWith('http')
-        ? q.sourceUrl.trim()
-        : fallbackSources[0]?.uri || undefined;
+      sanitizeServerHttpUrl(q.sourceUrl) ?? sanitizeServerHttpUrl(fallbackSources[0]?.uri);
 
     results.push({
       category: cat,
@@ -158,13 +241,14 @@ function normalizeModelQuestions(
   return results;
 }
 
-// Method 1: Free model gemini-4-hydrogen + Google Search Grounding
-async function curateWithGeminiHydrogenSearch(params: {
+// Method 1: Free model gemini-4-hydrogen + Google Search Grounding (auto-chunks > 10 in parallel)
+async function curateWithGeminiHydrogenSearchSingle(params: {
   category: string;
   difficulty: string;
   topic?: string;
   count: number;
   excludeHints?: string[];
+  angleHint?: string;
 }) {
   const ai = getAiClient();
   const targetCategory =
@@ -181,13 +265,15 @@ async function curateWithGeminiHydrogenSearch(params: {
     ? `با تمرکز بر محور: «${params.topic.trim()}»`
     : 'از حوزه‌های جذاب و مستند دانش عمومی';
 
+  const angleClause = params.angleHint ? `\n${params.angleHint}` : '';
+
   const excludeSection =
     params.excludeHints && params.excludeHints.length > 0
-      ? `\nاز تکرار سوالات مشابه موارد زیر پرهیز کن:\n- ${params.excludeHints.slice(0, 15).join('\n- ')}`
+      ? `\nاز تکرار سوالات مشابه موارد زیر پرهیز کن:\n- ${params.excludeHints.slice(0, 30).join('\n- ')}`
       : '';
 
   const prompt = `با جستجو در منابع معتبر وب، دقیقاً ${params.count} سوال چهارگزینه‌ای اطلاعات عمومی در دسته «${targetCategory}» ${topicClause} طراحی کن.
-${diffClause}
+${diffClause}${angleClause}
 خروجی را فقط به‌صورت یک JSON معتبر با ساختار زیر برگردان (بدون هیچ متن اضافه‌ای خارج از JSON):
 {
   "questions": [
@@ -220,7 +306,7 @@ ${diffClause}
   const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
   const groundingSources = rawChunks
     .map((c) => ({title: c.web?.title?.trim() || '', uri: c.web?.uri?.trim() || ''}))
-    .filter((s) => s.uri.startsWith('http'));
+    .filter((s) => /^https?:\/\//i.test(s.uri));
 
   const parsed = extractJsonObject(rawText);
   const questions = normalizeModelQuestions(
@@ -238,8 +324,57 @@ ${diffClause}
   return {questions, groundingSources: groundingSources.slice(0, 8), usedMethod: 'gemini-hydrogen-search'};
 }
 
-// Method 2: Free model gemini-3.5-flash-lite (separate free quota, structured schema)
-async function curateWithGeminiFlashLite(params: {
+async function curateWithGeminiHydrogenSearch(params: {
+  category: string;
+  difficulty: string;
+  topic?: string;
+  count: number;
+  excludeHints?: string[];
+}) {
+  if (params.count <= 10) {
+    return curateWithGeminiHydrogenSearchSingle(params);
+  }
+  const firstCount = Math.ceil(params.count / 2);
+  const secondCount = params.count - firstCount;
+  const settled = await Promise.allSettled([
+    curateWithGeminiHydrogenSearchSingle({
+      ...params,
+      count: firstCount,
+      angleHint: 'بخش اول: پرسش‌های کلیدی، تاریخی و مفهومی.',
+    }),
+    curateWithGeminiHydrogenSearchSingle({
+      ...params,
+      count: secondCount,
+      angleHint: 'بخش دوم: رکوردها، دانستنی‌های کمتر شنیده‌شده و پرسش‌های کاربردی متفاوت از بخش اول.',
+    }),
+  ]);
+
+  const merged: CuratedQuestionOut[] = [];
+  const sources: Array<{title: string; uri: string}> = [];
+  let firstError: unknown;
+
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      merged.push(...res.value.questions);
+      sources.push(...res.value.groundingSources);
+    } else if (!firstError) {
+      firstError = res.reason;
+    }
+  }
+
+  if (merged.length === 0) {
+    throw firstError ?? new Error('سوال معتبری از جستجوی وب استخراج نشد.');
+  }
+
+  return {
+    questions: merged,
+    groundingSources: sources.slice(0, 10),
+    usedMethod: 'gemini-hydrogen-search',
+  };
+}
+
+// Method 2: Free model gemini-3.5-flash-lite (separate free quota, structured schema, auto-chunks > 12)
+async function curateWithGeminiFlashLiteSingle(params: {
   category: string;
   difficulty: string;
   topic?: string;
@@ -248,6 +383,7 @@ async function curateWithGeminiFlashLite(params: {
   contextNotes?: string;
   contextSources?: Array<{title: string; uri: string}>;
   modelLabel?: string;
+  angleHint?: string;
 }) {
   const ai = getAiClient();
   const targetCategory =
@@ -261,9 +397,10 @@ async function curateWithGeminiFlashLite(params: {
       : 'سوالات شامل ترکیبی از سطوح آسان، متوسط و دشوار باشند.';
 
   const topicClause = params.topic?.trim() ? `با محوریت «${params.topic.trim()}»` : '';
+  const angleClause = params.angleHint ? `\n${params.angleHint}` : '';
   const excludeSection =
     params.excludeHints && params.excludeHints.length > 0
-      ? `\nسوالات تکراری با این فهرست نساز:\n- ${params.excludeHints.slice(0, 15).join('\n- ')}`
+      ? `\nسوالات تکراری با این فهرست نساز:\n- ${params.excludeHints.slice(0, 35).join('\n- ')}`
       : '';
 
   const contextBlock = params.contextNotes
@@ -273,7 +410,7 @@ async function curateWithGeminiFlashLite(params: {
   const response = await ai.models.generateContent({
     model: 'gemini-3.5-flash-lite',
     contents: `دقیقاً ${params.count} سوال چهارگزینه‌ای دقیق، مستند و جذاب اطلاعات عمومی به فارسی برای دسته «${targetCategory}» ${topicClause} بساز.
-${diffClause}
+${diffClause}${angleClause}
 هر سوال ۴ گزینه متمایز، یک پاسخ صحیح قطعی (correctIndex بین 0 تا 3 با پراکندگی تصادفی بین 0، 1، 2 و 3)، توضیح دانشنامه‌ای کوتاه و نام منبع معتبر علمی/تاریخی داشته باشد.${contextBlock}${excludeSection}`,
     config: {
       systemInstruction:
@@ -333,106 +470,332 @@ ${diffClause}
   };
 }
 
-// Method 3: Live Persian Wikipedia (fa.wikipedia.org) — works with Gemini enrichment OR directly without AI quota!
+async function curateWithGeminiFlashLite(params: {
+  category: string;
+  difficulty: string;
+  topic?: string;
+  count: number;
+  excludeHints?: string[];
+  contextNotes?: string;
+  contextSources?: Array<{title: string; uri: string}>;
+  modelLabel?: string;
+}) {
+  if (params.count <= 12 || params.contextNotes) {
+    return curateWithGeminiFlashLiteSingle(params);
+  }
+  const firstCount = Math.ceil(params.count / 2);
+  const secondCount = params.count - firstCount;
+  const settled = await Promise.allSettled([
+    curateWithGeminiFlashLiteSingle({
+      ...params,
+      count: firstCount,
+      angleHint: 'بخش اول: سوالات بنیادین، جغرافیایی، علمی و تاریخی سرشناس.',
+    }),
+    curateWithGeminiFlashLiteSingle({
+      ...params,
+      count: secondCount,
+      angleHint: 'بخش دوم: دانستنی‌های عمیق‌تر، کشفیات علمی، هنر، ادبیات و پدیده‌های خاص.',
+    }),
+  ]);
+
+  const merged: CuratedQuestionOut[] = [];
+  let firstError: unknown;
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      merged.push(...res.value.questions);
+    } else if (!firstError) {
+      firstError = res.reason;
+    }
+  }
+
+  if (merged.length === 0) {
+    throw firstError ?? new Error('پاسخ مدل ساختار معتبری نداشت.');
+  }
+
+  return {
+    questions: merged,
+    groundingSources: params.contextSources ?? [],
+    usedMethod: 'gemini-flash-lite',
+  };
+}
+
+// Method 3: Live Persian Wikipedia (fa.wikipedia.org) — parallelized & category-aware!
 interface WikiSummary {
   title: string;
   extract: string;
   url: string;
+  inferredCategory: string;
 }
 
-async function fetchPersianWikipediaSummaries(topic: string | undefined, needed: number): Promise<WikiSummary[]> {
-  const headers = {'User-Agent': 'DanaNamaKnowledgeApp/1.0'};
+const CATEGORY_WIKI_KEYWORDS: Record<string, string[]> = {
+  'تاریخ و تمدن': ['تاریخ ایران', 'تمدن باستان', 'هخامنشیان', 'ساسانیان', 'جنگ جهانی', 'امپراتوری', 'انقلاب صنعتی', 'تاریخ جهان', 'باستان‌شناسی'],
+  'علوم و فناوری': ['فیزیک', 'شیمی', 'اختراع', 'رایانه', 'هوش مصنوعی', 'الکتریسیته', 'ریاضیات', 'فناوری', 'مهندسی'],
+  'جغرافیا و ملل': ['پایتخت', 'رشته‌کوه', 'رودخانه', 'اقیانوس', 'کشور', 'جزیره', 'بیابان', 'تنگه', 'دریاچه'],
+  'ادبیات و هنر': ['شاعر ایرانی', 'ادبیات فارسی', 'رمان', 'معماری ایرانی', 'نقاشی', 'موسیقی', 'شاهنامه', 'تئاتر', 'سینما'],
+  'نجوم و فضا': ['سیاره', 'کهکشان', 'ستاره‌شناسی', 'تلسکوپ', 'منظومه شمسی', 'فضانوردی', 'سیاه‌چاله', 'ستاره'],
+  'طبیعت و زیست‌شناسی': ['جانوران', 'گیاهان', 'بوم‌شناسی', 'پستانداران', 'پرندگان', 'زیست‌شناسی', 'اقلیم', 'جنگل', 'اقیانوس‌شناسی'],
+  'اقتصاد و جامعه': ['اقتصاد', 'بازار مالی', 'حقوق بین‌الملل', 'جامعه‌شناسی', 'تجارت', 'ارز', 'بانکداری', 'جمعیت‌شناسی'],
+  'ورزش و فرهنگ عمومی': ['المپیک', 'فوتبال', 'شطرنج', 'کشتی', 'آیین‌های ایرانی', 'ورزش', 'جشنواره', 'میراث فرهنگی'],
+};
+
+const CATEGORY_CLASSIFIER_TERMS: Record<string, string[]> = {
+  'تاریخ و تمدن': ['پادشاه', 'سلسله', 'امپراتوری', 'تاریخ', 'قرن', 'سده', 'جنگ', 'نبرد', 'حکومت', 'دوره', 'تمدن', 'هخامنش', 'ساسان', 'صفوی', 'قاجار', 'انقلاب', 'باستان'],
+  'علوم و فناوری': ['فیزیک', 'شیمی', 'عنصر', 'اتم', 'مولکول', 'رایانه', 'نرم‌افزار', 'الکتری', 'مغناطیس', 'اختراع', 'ریاضی', 'معادله', 'پزشکی', 'فناوری', 'انرژی', 'سلول'],
+  'جغرافیا و ملل': ['پایتخت', 'کشور', 'استان', 'شهر', 'رود', 'رودخانه', 'کوه', 'اقیانوس', 'دریا', 'جزیره', 'قاره', 'مرز', 'جمعیت', 'کیلومتر مربع', 'تنگه', 'خلیج'],
+  'ادبیات و هنر': ['شاعر', 'نویسنده', 'رمان', 'کتاب', 'شعر', 'دیوان', 'نقاش', 'نقاشی', 'معماری', 'موسیقی', 'فیلم', 'سینما', 'تئاتر', 'مجسمه', 'هنر', 'ادبیات'],
+  'نجوم و فضا': ['سیاره', 'ستاره', 'کهکشان', 'منظومه', 'خورشید', 'فضا', 'تلسکوپ', 'فضاپیما', 'سیاه‌چاله', 'قمر', 'شهاب', 'نجوم', 'اخترشناسی', 'مدار'],
+  'طبیعت و زیست‌شناسی': ['گونه', 'جانور', 'پرنده', 'پستاندار', 'خزنده', 'ماهی', 'گیاه', 'درخت', 'جنگل', 'زیست', 'بوم', 'پروتئین', 'ژن', 'فتوسنتز', 'حشره'],
+  'اقتصاد و جامعه': ['اقتصاد', 'بازار', 'بانک', 'پول', 'ارز', 'تجارت', 'تولید ناخالص', 'حقوق', 'قانون', 'سازمان ملل', 'جامعه', 'سرمایه', 'صنعت', 'تورم'],
+  'ورزش و فرهنگ عمومی': ['ورزش', 'فوتبال', 'المپیک', 'مسابقه', 'قهرمان', 'مدال', 'شطرنج', 'کشتی', 'تیم', 'باشگاه', 'جشن', 'آیین', 'فرهنگ', 'موسیقی سنتی'],
+};
+
+function inferPersianCategory(title: string, extract: string, requestedCategory: string): string {
+  if (requestedCategory !== 'ALL' && CATEGORIES.includes(requestedCategory as (typeof CATEGORIES)[number])) {
+    return requestedCategory;
+  }
+  const text = `${title} ${extract}`.toLowerCase();
+  let bestCat = 'علوم و فناوری';
+  let bestScore = 0;
+
+  for (const [cat, keywords] of Object.entries(CATEGORY_CLASSIFIER_TERMS)) {
+    let score = 0;
+    for (const kw of keywords) {
+      if (text.includes(kw)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCat = cat;
+    }
+  }
+  return bestScore > 0 ? bestCat : CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
+}
+
+const WIKI_HEADERS = {
+  'User-Agent': 'DanaNama/1.0 (https://dananama.local; knowledge-app)',
+};
+
+interface MediaWikiBatchResponse {
+  query?: {
+    pages?: Record<
+      string,
+      {
+        pageid?: number;
+        ns?: number;
+        title?: string;
+        extract?: string;
+        fullurl?: string;
+      }
+    >;
+  };
+}
+
+function isUsefulEncyclopedicArticle(
+  title: string,
+  extract: string,
+  hasExplicitTopic: boolean
+): boolean {
+  if (!title || !extract) return false;
+  if (extract.trim().length < (hasExplicitTopic ? 80 : 120)) return false;
+  if (/^\d+$/.test(title)) return false;
+  if (title.includes('ابهام‌زدایی') || title.startsWith('فهرست ')) return false;
+  if (!hasExplicitTopic) {
+    if (
+      extract.includes('روستایی است در') ||
+      extract.includes('یک اندیس') ||
+      extract.includes('دهستانی در')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function extractBatchPages(
+  data: MediaWikiBatchResponse | null,
+  requestedCategory: string,
+  hasExplicitTopic: boolean,
+  seenTitles: Set<string>
+): WikiSummary[] {
+  const pages = Object.values(data?.query?.pages ?? {});
+  const out: WikiSummary[] = [];
+
+  for (const p of pages) {
+    const title = p.title?.trim() ?? '';
+    const extract = p.extract?.replace(/\s+/g, ' ').trim() ?? '';
+    if (!isUsefulEncyclopedicArticle(title, extract, hasExplicitTopic)) continue;
+    if (seenTitles.has(title)) continue;
+    seenTitles.add(title);
+    out.push({
+      title,
+      extract,
+      url:
+        sanitizeServerHttpUrl(p.fullurl) ||
+        `https://fa.wikipedia.org/wiki/${encodeURIComponent(title)}`,
+      inferredCategory: inferPersianCategory(title, extract, requestedCategory),
+    });
+  }
+  return out;
+}
+
+async function fetchPersianWikipediaSummaries(
+  topic: string | undefined,
+  category: string,
+  needed: number
+): Promise<WikiSummary[]> {
   const summaries: WikiSummary[] = [];
   const seenTitles = new Set<string>();
+  const hasExplicitTopic = Boolean(topic && topic.trim().length > 0);
 
-  if (topic && topic.trim().length > 0) {
-    const searchUrl = `https://fa.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-      topic.trim()
-    )}&srlimit=${Math.min(12, needed * 3)}&format=json`;
-    const searchRes = await fetch(searchUrl, {headers});
-    if (searchRes.ok) {
-      const searchJson = (await searchRes.json()) as {
-        query?: {search?: Array<{title?: string}>};
-      };
-      const titles = (searchJson.query?.search ?? [])
-        .map((item) => item.title)
-        .filter((t): t is string => Boolean(t));
-
-      for (const title of titles) {
-        if (summaries.length >= needed) break;
-        const sumRes = await fetch(
-          `https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
-          {headers}
-        );
-        if (!sumRes.ok) continue;
-        const sumJson = (await sumRes.json()) as {
-          type?: string;
-          title?: string;
-          extract?: string;
-          content_urls?: {desktop?: {page?: string}};
-        };
-        if (
-          sumJson.type === 'standard' &&
-          sumJson.title &&
-          sumJson.extract &&
-          sumJson.extract.length > 70 &&
-          !seenTitles.has(sumJson.title)
-        ) {
-          seenTitles.add(sumJson.title);
-          summaries.push({
-            title: sumJson.title,
-            extract: sumJson.extract,
-            url:
-              sumJson.content_urls?.desktop?.page ||
-              `https://fa.wikipedia.org/wiki/${encodeURIComponent(sumJson.title)}`,
-          });
-        }
-      }
-    }
+  const searchQueries: string[] = [];
+  if (hasExplicitTopic && topic) {
+    searchQueries.push(topic.trim());
+  } else if (category !== 'ALL' && CATEGORY_WIKI_KEYWORDS[category]) {
+    const pool = [...CATEGORY_WIKI_KEYWORDS[category]].sort(() => Math.random() - 0.5);
+    searchQueries.push(pool[0], pool[1] ?? pool[0]);
+  } else {
+    const allCats = Object.values(CATEGORY_WIKI_KEYWORDS).sort(() => Math.random() - 0.5);
+    const k1 = allCats[0][Math.floor(Math.random() * allCats[0].length)];
+    const k2 = allCats[1][Math.floor(Math.random() * allCats[1].length)];
+    searchQueries.push(k1, k2);
   }
 
-  // Fill remaining slots with live random encyclopedic articles from Persian Wikipedia
-  let attempts = 0;
-  while (summaries.length < needed && attempts < needed * 4) {
-    attempts += 1;
-    const res = await fetch('https://fa.wikipedia.org/api/rest_v1/page/random/summary', {headers});
-    if (!res.ok) continue;
-    const json = (await res.json()) as {
-      type?: string;
-      title?: string;
-      extract?: string;
-      content_urls?: {desktop?: {page?: string}};
-    };
-    if (
-      json.type === 'standard' &&
-      json.title &&
-      json.extract &&
-      json.extract.length > 80 &&
-      !/^\d+$/.test(json.title) &&
-      !json.title.includes('ابهام‌زدایی') &&
-      !seenTitles.has(json.title)
-    ) {
-      seenTitles.add(json.title);
-      summaries.push({
-        title: json.title,
-        extract: json.extract,
-        url:
-          json.content_urls?.desktop?.page ||
-          `https://fa.wikipedia.org/wiki/${encodeURIComponent(json.title)}`,
-      });
-    }
+  // Batch MediaWiki search (returns up to 35 full extracts + URLs in a single HTTP request!)
+  for (const qText of searchQueries) {
+    if (summaries.length >= needed) break;
+    const offset = hasExplicitTopic ? 0 : Math.floor(Math.random() * 45);
+    const limit = Math.min(40, Math.max(20, needed + 10));
+    const url =
+      `https://fa.wikipedia.org/w/api.php?action=query&generator=search` +
+      `&gsrsearch=${encodeURIComponent(qText)}&gsrnamespace=0&gsrlimit=${limit}&gsroffset=${offset}` +
+      `&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exchars=550&format=json`;
+    const data = await fetchJsonWithTimeout<MediaWikiBatchResponse>(url, WIKI_HEADERS, 8500);
+    const items = extractBatchPages(data, category, hasExplicitTopic, seenTitles);
+    summaries.push(...items);
   }
 
-  return summaries;
+  // Top up any remaining slots using batch random generator (1 request = up to 40 articles)
+  let round = 0;
+  while (summaries.length < needed && round < 2) {
+    round += 1;
+    const limit = Math.min(45, Math.max(25, (needed - summaries.length) * 2));
+    const randomUrl =
+      `https://fa.wikipedia.org/w/api.php?action=query&generator=random` +
+      `&grnnamespace=0&grnlimit=${limit}&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exchars=550&format=json`;
+    const data = await fetchJsonWithTimeout<MediaWikiBatchResponse>(randomUrl, WIKI_HEADERS, 8500);
+    const items = extractBatchPages(data, category, hasExplicitTopic, seenTitles);
+    summaries.push(...items);
+  }
+
+  return summaries.slice(0, needed);
 }
 
 function maskArticleTitleInExtract(extract: string, title: string): string {
   const cleanTitle = title.replace(/\s*\(.*?\)\s*/g, '').trim();
-  const sentences = extract.split(/[.!؟\n]+/).map((s) => s.trim()).filter((s) => s.length > 20);
-  const firstSentence = sentences[0] || extract.slice(0, 180);
-  if (!cleanTitle || cleanTitle.length < 2) return firstSentence;
+  const sentences = extract
+    .split(/[.!؟\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 22);
+  let clue = sentences[0] || extract.slice(0, 200);
+  if (clue.length < 45 && sentences[1]) {
+    clue = `${clue}. ${sentences[1]}`;
+  }
+  if (!cleanTitle || cleanTitle.length < 2) return clue;
   const escaped = cleanTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return firstSentence.replace(new RegExp(escaped, 'g'), '«...»');
+  clue = clue.replace(new RegExp(escaped, 'gi'), '___');
+  // Also mask multi-word title subparts if whole title didn't appear
+  const words = cleanTitle.split(/\s+/).filter((w) => w.length >= 4);
+  if (!clue.includes('___') && words.length >= 2) {
+    for (const w of words) {
+      const escW = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      clue = clue.replace(new RegExp(escW, 'g'), '___');
+    }
+  }
+  return clue.slice(0, 240);
+}
+
+function pickSmartWikiDistractors(target: WikiSummary, pool: WikiSummary[]): string[] {
+  const sameCategory = pool.filter(
+    (a) => a.title !== target.title && a.inferredCategory === target.inferredCategory
+  );
+  const others = pool.filter(
+    (a) => a.title !== target.title && a.inferredCategory !== target.inferredCategory
+  );
+  const targetLen = target.title.length;
+  const scoreByLength = (a: WikiSummary) => Math.abs(a.title.length - targetLen) + Math.random() * 8;
+
+  const ranked = [
+    ...sameCategory.sort((a, b) => scoreByLength(a) - scoreByLength(b)),
+    ...others.sort((a, b) => scoreByLength(a) - scoreByLength(b)),
+  ];
+
+  const picked: string[] = [];
+  const seen = new Set<string>([target.title]);
+  for (const item of ranked) {
+    if (!seen.has(item.title)) {
+      seen.add(item.title);
+      picked.push(item.title);
+      if (picked.length === 3) break;
+    }
+  }
+  return picked;
+}
+
+function buildDirectWikipediaQuestions(
+  articles: WikiSummary[],
+  params: {category: string; difficulty: string; count: number}
+): CuratedQuestionOut[] {
+  const questions: CuratedQuestionOut[] = [];
+  const limit = Math.min(params.count, articles.length);
+
+  for (let i = 0; i < limit; i += 1) {
+    const target = articles[i];
+    const distractors = pickSmartWikiDistractors(target, articles);
+    if (distractors.length < 3) continue;
+
+    const clue = maskArticleTitleInExtract(target.extract, target.title);
+    const shuffled = shuffleOptions(
+      [target.title, distractors[0], distractors[1], distractors[2]],
+      0
+    );
+
+    const cat =
+      params.category !== 'ALL' && CATEGORIES.includes(params.category as (typeof CATEGORIES)[number])
+        ? params.category
+        : target.inferredCategory;
+
+    const templateIdx = i % 4;
+    let questionText: string;
+    if (templateIdx === 0) {
+      questionText = `در حوزه «${cat}»، توصیف زیر اشاره به کدام گزینه دارد؟\n«${clue}»`;
+    } else if (templateIdx === 1) {
+      questionText = `عبارت دانشنامه‌ای زیر تعریف کدام یک از موارد زیر است؟\n«${clue}»`;
+    } else if (templateIdx === 2) {
+      questionText = `کدام عنوان با این شرح در دانشنامه ویکی‌پدیا مطابقت دارد؟\n«${clue}»`;
+    } else {
+      questionText = `بر اساس داده‌های دانشنامه‌ای، جای خالی (___) به کدام مورد اشاره می‌کند؟\n«${clue}»`;
+    }
+
+    questions.push({
+      category: cat,
+      questionText,
+      options: shuffled.options,
+      correctIndex: shuffled.correctIndex,
+      explanation: target.extract.slice(0, 340),
+      sourceName: `ویکی‌پدیا فارسی — ${target.title}`,
+      sourceUrl: target.url,
+      curatedBy: 'ویکی‌پدیا فارسی (مستقیم بدون مصرف سهمیه AI)',
+      difficulty:
+        params.difficulty !== 'ALL'
+          ? params.difficulty
+          : target.extract.length > 300
+            ? 'دشوار'
+            : target.extract.length > 180
+              ? 'متوسط'
+              : 'آسان',
+    });
+  }
+
+  return questions;
 }
 
 async function curateFromWikipediaFa(params: {
@@ -443,85 +806,82 @@ async function curateFromWikipediaFa(params: {
   excludeHints?: string[];
   allowAiEnrichment: boolean;
 }) {
-  const poolSize = Math.max(params.count + 4, 8);
-  const articles = await fetchPersianWikipediaSummaries(params.topic, poolSize);
+  const poolSize = Math.min(36, Math.max(params.count + 6, 10));
+  const articles = await fetchPersianWikipediaSummaries(params.topic, params.category, poolSize);
   if (articles.length < 4) {
     throw new Error('دریافت مقالات از ویکی‌پدیا فارسی با مشکل مواجه شد.');
   }
 
-  const wikiSources = articles.slice(0, 8).map((a) => ({
+  const wikiSources = articles.slice(0, 10).map((a) => ({
     title: `ویکی‌پدیا فارسی: ${a.title}`,
     uri: a.url,
   }));
 
   if (params.allowAiEnrichment && process.env.GEMINI_API_KEY) {
     try {
-      const notes = articles
-        .slice(0, params.count + 2)
-        .map((a, idx) => `${idx + 1}. عنوان: ${a.title}\nمتن: ${a.extract}\nلینک: ${a.url}`)
-        .join('\n\n');
-
-      const aiRes = await curateWithGeminiFlashLite({
-        category: params.category,
-        difficulty: params.difficulty,
-        topic: params.topic,
-        count: params.count,
-        excludeHints: params.excludeHints,
-        contextNotes: notes,
-        contextSources: wikiSources,
-        modelLabel: 'ویکی‌پدیا فارسی + Gemini 3.5 Flash Lite',
-      });
-      return {...aiRes, usedMethod: 'wikipedia-fa'};
-    } catch (err) {
-      if (!isQuotaExhaustedError(err)) {
-        // Fall through to direct Wikipedia extraction
+      const chunkSize = 10;
+      const relevantArticles = articles.slice(0, Math.min(articles.length, params.count + 2));
+      const articleChunks: WikiSummary[][] = [];
+      for (let i = 0; i < relevantArticles.length; i += chunkSize) {
+        articleChunks.push(relevantArticles.slice(i, i + chunkSize));
       }
+
+      const settled = await Promise.allSettled(
+        articleChunks.slice(0, 3).map((chunk, chunkIdx) => {
+          const chunkNeeded =
+            chunkIdx === articleChunks.slice(0, 3).length - 1
+              ? Math.max(1, params.count - chunkIdx * chunkSize)
+              : Math.min(chunk.length, chunkSize);
+          const notes = chunk
+            .map((a, idx) => `${idx + 1}. عنوان: ${a.title}\nمتن: ${a.extract}\nلینک: ${a.url}`)
+            .join('\n\n');
+          return curateWithGeminiFlashLiteSingle({
+            category: params.category,
+            difficulty: params.difficulty,
+            topic: params.topic,
+            count: chunkNeeded,
+            excludeHints: params.excludeHints,
+            contextNotes: notes,
+            contextSources: chunk.slice(0, 4).map((a) => ({
+              title: `ویکی‌پدیا فارسی: ${a.title}`,
+              uri: a.url,
+            })),
+            modelLabel: 'ویکی‌پدیا فارسی + Gemini 3.5 Flash Lite',
+          });
+        })
+      );
+
+      const aiQuestions: CuratedQuestionOut[] = [];
+      for (const res of settled) {
+        if (res.status === 'fulfilled') {
+          aiQuestions.push(...res.value.questions);
+        }
+      }
+
+      if (aiQuestions.length >= Math.min(params.count, 3)) {
+        if (aiQuestions.length < params.count) {
+          const directTopUp = buildDirectWikipediaQuestions(
+            articles.slice(aiQuestions.length),
+            {...params, count: params.count - aiQuestions.length}
+          );
+          aiQuestions.push(...directTopUp);
+        }
+        return {
+          questions: aiQuestions.slice(0, params.count),
+          groundingSources: wikiSources,
+          usedMethod: 'wikipedia-fa',
+        };
+      }
+    } catch {
+      // Fall through to direct Wikipedia extraction
     }
   }
 
-  // Direct zero-quota Persian Wikipedia question synthesis using real encyclopedic articles
-  const questions: CuratedQuestionOut[] = [];
-  const limit = Math.min(params.count, articles.length);
-  for (let i = 0; i < limit; i += 1) {
-    const target = articles[i];
-    const distractors = articles
-      .filter((_, idx) => idx !== i)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3)
-      .map((a) => a.title);
-
-    if (distractors.length < 3) continue;
-    const clue = maskArticleTitleInExtract(target.extract, target.title);
-    const shuffled = shuffleOptions(
-      [target.title, distractors[0], distractors[1], distractors[2]],
-      0
-    );
-
-    questions.push({
-      category:
-        params.category !== 'ALL' && CATEGORIES.includes(params.category as (typeof CATEGORIES)[number])
-          ? params.category
-          : CATEGORIES[i % CATEGORIES.length],
-      questionText: `توصیف زیر در دانشنامه ویکی‌پدیا مربوط به کدام مدخل است؟\n«${clue}»`,
-      options: shuffled.options,
-      correctIndex: shuffled.correctIndex,
-      explanation: target.extract.slice(0, 320),
-      sourceName: `ویکی‌پدیا فارسی — ${target.title}`,
-      sourceUrl: target.url,
-      curatedBy: 'ویکی‌پدیا فارسی (مستقیم بدون مصرف سهمیه AI)',
-      difficulty:
-        params.difficulty !== 'ALL'
-          ? params.difficulty
-          : target.extract.length > 260
-            ? 'متوسط'
-            : 'آسان',
-    });
-  }
-
-  return {questions, groundingSources: wikiSources, usedMethod: 'wikipedia-fa'};
+  const directQuestions = buildDirectWikipediaQuestions(articles, params);
+  return {questions: directQuestions, groundingSources: wikiSources, usedMethod: 'wikipedia-fa'};
 }
 
-// Method 4: Global Trivia APIs (The Trivia API + Open Trivia DB) with optional free AI Persian translation
+// Method 4: Global Trivia APIs (The Trivia API + Open Trivia DB) with category filtering & chunked AI translation
 function decodeHtmlEntities(str: string): string {
   return str
     .replace(/&quot;/g, '"')
@@ -545,13 +905,58 @@ function mapTriviaDifficulty(diff: string): string {
 function mapTriviaCategory(cat: string): string {
   const c = cat.toLowerCase();
   if (c.includes('history')) return 'تاریخ و تمدن';
-  if (c.includes('science') || c.includes('tech') || c.includes('math')) return 'علوم و فناوری';
+  if (c.includes('science') || c.includes('tech') || c.includes('math') || c.includes('computer'))
+    return 'علوم و فناوری';
   if (c.includes('geography')) return 'جغرافیا و ملل';
-  if (c.includes('art') || c.includes('literature') || c.includes('music') || c.includes('film'))
+  if (c.includes('art') || c.includes('literature') || c.includes('music') || c.includes('film') || c.includes('book'))
     return 'ادبیات و هنر';
   if (c.includes('sport')) return 'ورزش و فرهنگ عمومی';
   if (c.includes('nature') || c.includes('animal')) return 'طبیعت و زیست‌شناسی';
+  if (c.includes('society')) return 'اقتصاد و جامعه';
   return 'ورزش و فرهنگ عمومی';
+}
+
+function getTriviaApiCategoryParam(category: string): string {
+  switch (category) {
+    case 'تاریخ و تمدن':
+      return '&categories=history';
+    case 'علوم و فناوری':
+      return '&categories=science';
+    case 'جغرافیا و ملل':
+      return '&categories=geography';
+    case 'ادبیات و هنر':
+      return '&categories=arts_and_literature,music,film_and_tv';
+    case 'ورزش و فرهنگ عمومی':
+      return '&categories=sport_and_leisure,general_knowledge';
+    case 'اقتصاد و جامعه':
+      return '&categories=society_and_culture';
+    case 'طبیعت و زیست‌شناسی':
+      return '&categories=science';
+    case 'نجوم و فضا':
+      return '&categories=science';
+    default:
+      return '';
+  }
+}
+
+function getOpenTdbCategoryParam(category: string): string {
+  switch (category) {
+    case 'تاریخ و تمدن':
+      return '&category=23';
+    case 'علوم و فناوری':
+      return '&category=18';
+    case 'طبیعت و زیست‌شناسی':
+    case 'نجوم و فضا':
+      return '&category=17';
+    case 'جغرافیا و ملل':
+      return '&category=22';
+    case 'ادبیات و هنر':
+      return '&category=10';
+    case 'ورزش و فرهنگ عمومی':
+      return '&category=21';
+    default:
+      return '';
+  }
 }
 
 async function curateFromGlobalTrivia(params: {
@@ -559,7 +964,9 @@ async function curateFromGlobalTrivia(params: {
   difficulty: string;
   count: number;
   excludeHints?: string[];
+  preferPersianOnly?: boolean;
 }) {
+  const fetchAmount = Math.min(30, Math.max(params.count, 10));
   const diffQuery =
     params.difficulty === 'آسان'
       ? '&difficulties=easy'
@@ -568,6 +975,7 @@ async function curateFromGlobalTrivia(params: {
         : params.difficulty === 'دشوار'
           ? '&difficulties=hard'
           : '';
+  const triviaCatQuery = getTriviaApiCategoryParam(params.category);
 
   const rawItems: Array<{
     question: string;
@@ -579,37 +987,38 @@ async function curateFromGlobalTrivia(params: {
     sourceUrl: string;
   }> = [];
 
-  try {
-    const triviaRes = await fetch(
-      `https://the-trivia-api.com/v2/questions?limit=${params.count}${diffQuery}`
-    );
-    if (triviaRes.ok) {
-      const data = (await triviaRes.json()) as Array<{
-        question?: {text?: string};
-        correctAnswer?: string;
-        incorrectAnswers?: string[];
-        category?: string;
-        difficulty?: string;
-      }>;
-      for (const item of data) {
-        if (item.question?.text && item.correctAnswer && Array.isArray(item.incorrectAnswers) && item.incorrectAnswers.length === 3) {
-          rawItems.push({
-            question: item.question.text,
-            correct: item.correctAnswer,
-            incorrect: item.incorrectAnswers,
-            category: mapTriviaCategory(item.category || ''),
-            difficulty: mapTriviaDifficulty(item.difficulty || 'medium'),
-            sourceName: 'The Trivia API',
-            sourceUrl: 'https://the-trivia-api.com/',
-          });
-        }
+  const triviaData = await fetchJsonWithTimeout<
+    Array<{
+      question?: {text?: string};
+      correctAnswer?: string;
+      incorrectAnswers?: string[];
+      category?: string;
+      difficulty?: string;
+    }>
+  >(`https://the-trivia-api.com/v2/questions?limit=${fetchAmount}${diffQuery}${triviaCatQuery}`);
+
+  if (Array.isArray(triviaData)) {
+    for (const item of triviaData) {
+      if (
+        item.question?.text &&
+        item.correctAnswer &&
+        Array.isArray(item.incorrectAnswers) &&
+        item.incorrectAnswers.length === 3
+      ) {
+        rawItems.push({
+          question: item.question.text,
+          correct: item.correctAnswer,
+          incorrect: item.incorrectAnswers,
+          category: mapTriviaCategory(item.category || ''),
+          difficulty: mapTriviaDifficulty(item.difficulty || 'medium'),
+          sourceName: 'The Trivia API',
+          sourceUrl: 'https://the-trivia-api.com/',
+        });
       }
     }
-  } catch {
-    // fallback to OpenTDB below
   }
 
-  if (rawItems.length === 0) {
+  if (rawItems.length < params.count) {
     const otdbDiff =
       params.difficulty === 'آسان'
         ? '&difficulty=easy'
@@ -618,31 +1027,30 @@ async function curateFromGlobalTrivia(params: {
           : params.difficulty === 'دشوار'
             ? '&difficulty=hard'
             : '';
-    const otdbRes = await fetch(
-      `https://opentdb.com/api.php?amount=${params.count}&type=multiple${otdbDiff}`
+    const otdbCat = getOpenTdbCategoryParam(params.category);
+    const otdbJson = await fetchJsonWithTimeout<{
+      results?: Array<{
+        question: string;
+        correct_answer: string;
+        incorrect_answers: string[];
+        category: string;
+        difficulty: string;
+      }>;
+    }>(
+      `https://opentdb.com/api.php?amount=${Math.min(25, fetchAmount)}${otdbCat}&type=multiple${otdbDiff}`
     );
-    if (otdbRes.ok) {
-      const json = (await otdbRes.json()) as {
-        results?: Array<{
-          question: string;
-          correct_answer: string;
-          incorrect_answers: string[];
-          category: string;
-          difficulty: string;
-        }>;
-      };
-      for (const r of json.results ?? []) {
-        if (r.incorrect_answers?.length === 3) {
-          rawItems.push({
-            question: decodeHtmlEntities(r.question),
-            correct: decodeHtmlEntities(r.correct_answer),
-            incorrect: r.incorrect_answers.map(decodeHtmlEntities),
-            category: mapTriviaCategory(r.category),
-            difficulty: mapTriviaDifficulty(r.difficulty),
-            sourceName: 'Open Trivia Database',
-            sourceUrl: 'https://opentdb.com/',
-          });
-        }
+
+    for (const r of otdbJson?.results ?? []) {
+      if (r.incorrect_answers?.length === 3) {
+        rawItems.push({
+          question: decodeHtmlEntities(r.question),
+          correct: decodeHtmlEntities(r.correct_answer),
+          incorrect: r.incorrect_answers.map(decodeHtmlEntities),
+          category: mapTriviaCategory(r.category),
+          difficulty: mapTriviaDifficulty(r.difficulty),
+          sourceName: 'Open Trivia Database',
+          sourceUrl: 'https://opentdb.com/',
+        });
       }
     }
   }
@@ -651,32 +1059,57 @@ async function curateFromGlobalTrivia(params: {
     throw new Error('امکان دریافت سوال از بانک‌های جهانی Trivia در این لحظه وجود نداشت.');
   }
 
-  // Try free Gemini 3.5 Flash Lite to translate to fluent Persian & add explanation
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const notes = rawItems
-        .map(
-          (item, i) =>
-            `${i + 1}. دسته پیشنهادی: ${item.category} | سختی: ${item.difficulty} | سوال انگلیسی: ${item.question} | پاسخ صحیح: ${item.correct} | گزینه‌های غلط: ${item.incorrect.join(' / ')} | منبع: ${item.sourceName} (${item.sourceUrl})`
-        )
-        .join('\n');
+  const slicedItems = rawItems.slice(0, params.count);
 
-      const translated = await curateWithGeminiFlashLite({
-        category: params.category,
-        difficulty: params.difficulty,
-        count: rawItems.length,
-        excludeHints: params.excludeHints,
-        contextNotes: `این سوالات معتبر انگلیسی را به فارسی کاملاً روان و معیار ترجمه کن و برای هرکدام توضیح کوتاه فارسی بنویس:\n${notes}`,
-        contextSources: [{title: rawItems[0].sourceName, uri: rawItems[0].sourceUrl}],
-        modelLabel: `${rawItems[0].sourceName} + ترجمه Gemini 3.5 Flash Lite`,
-      });
-      return {...translated, usedMethod: 'global-trivia'};
-    } catch {
-      // Fall back to direct English trivia questions with shuffled options
+  // Translate in parallel chunks of up to 10 via Gemini 3.5 Flash Lite
+  if (process.env.GEMINI_API_KEY) {
+    const chunks: Array<typeof slicedItems> = [];
+    for (let i = 0; i < slicedItems.length; i += 10) {
+      chunks.push(slicedItems.slice(i, i + 10));
+    }
+
+    const settled = await Promise.allSettled(
+      chunks.map((chunk) => {
+        const notes = chunk
+          .map(
+            (item, i) =>
+              `${i + 1}. دسته پیشنهادی: ${item.category} | سختی: ${item.difficulty} | سوال انگلیسی: ${item.question} | پاسخ صحیح: ${item.correct} | گزینه‌های غلط: ${item.incorrect.join(' / ')} | منبع: ${item.sourceName} (${item.sourceUrl})`
+          )
+          .join('\n');
+
+        return curateWithGeminiFlashLiteSingle({
+          category: params.category,
+          difficulty: params.difficulty,
+          count: chunk.length,
+          excludeHints: params.excludeHints,
+          contextNotes: `این سوالات معتبر انگلیسی را به فارسی کاملاً روان و معیار ترجمه کن و برای هرکدام توضیح کوتاه فارسی بنویس:\n${notes}`,
+          contextSources: [{title: chunk[0].sourceName, uri: chunk[0].sourceUrl}],
+          modelLabel: `${chunk[0].sourceName} + ترجمه Gemini 3.5 Flash Lite`,
+        });
+      })
+    );
+
+    const translatedQuestions: CuratedQuestionOut[] = [];
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        translatedQuestions.push(...res.value.questions);
+      }
+    }
+
+    if (translatedQuestions.length > 0) {
+      return {
+        questions: translatedQuestions,
+        groundingSources: [{title: slicedItems[0].sourceName, uri: slicedItems[0].sourceUrl}],
+        usedMethod: 'global-trivia',
+      };
     }
   }
 
-  const questions: CuratedQuestionOut[] = rawItems.map((item) => {
+  if (params.preferPersianOnly) {
+    throw new Error('ترجمه فارسی سوالات Trivia به دلیل محدودیت موقت سهمیه انجام نشد.');
+  }
+
+  const questions: CuratedQuestionOut[] = slicedItems.map((item) => {
     const shuffled = shuffleOptions(
       [item.correct, item.incorrect[0], item.incorrect[1], item.incorrect[2]],
       0
@@ -699,8 +1132,129 @@ async function curateFromGlobalTrivia(params: {
 
   return {
     questions,
-    groundingSources: [{title: rawItems[0].sourceName, uri: rawItems[0].sourceUrl}],
+    groundingSources: [{title: slicedItems[0].sourceName, uri: slicedItems[0].sourceUrl}],
     usedMethod: 'global-trivia',
+  };
+}
+
+// Method 5: Turbo Bulk Multi-Source Pipeline — fires concurrent pipelines + server-side deduplication + zero-quota fallback top-up
+async function curateTurboBulk(params: {
+  category: string;
+  difficulty: string;
+  topic?: string;
+  count: number;
+  excludeHints?: string[];
+  excludeHashSet: Set<string>;
+}) {
+  const target = params.count;
+  const hasKey = Boolean(process.env.GEMINI_API_KEY);
+
+  const flashCount = hasKey ? Math.max(4, Math.ceil(target * 0.45)) : 0;
+  const searchCount = hasKey ? Math.max(3, Math.ceil(target * 0.35)) : 0;
+  const wikiCount = Math.max(6, Math.ceil(target * 0.65));
+
+  const tasks: Array<{
+    name: string;
+    promise: Promise<{
+      questions: CuratedQuestionOut[];
+      groundingSources: Array<{title: string; uri: string}>;
+      usedMethod: string;
+    }>;
+  }> = [];
+
+  if (hasKey && flashCount > 0) {
+    tasks.push({
+      name: 'gemini-flash-lite',
+      promise: curateWithGeminiFlashLite({
+        category: params.category,
+        difficulty: params.difficulty,
+        topic: params.topic,
+        count: Math.min(12, flashCount),
+        excludeHints: params.excludeHints,
+      }),
+    });
+  }
+
+  if (hasKey && searchCount > 0) {
+    tasks.push({
+      name: 'gemini-hydrogen-search',
+      promise: curateWithGeminiHydrogenSearch({
+        category: params.category,
+        difficulty: params.difficulty,
+        topic: params.topic,
+        count: Math.min(10, searchCount),
+        excludeHints: params.excludeHints,
+      }),
+    });
+  }
+
+  tasks.push({
+    name: 'wikipedia-fa',
+    promise: curateFromWikipediaFa({
+      category: params.category,
+      difficulty: params.difficulty,
+      topic: params.topic,
+      count: wikiCount,
+      excludeHints: params.excludeHints,
+      allowAiEnrichment: false,
+    }),
+  });
+
+  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+
+  const collected: CuratedQuestionOut[] = [];
+  const allSources: Array<{title: string; uri: string}> = [];
+  const usedMethods: string[] = [];
+  let quotaHit = false;
+
+  settled.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      usedMethods.push(tasks[idx].name);
+      collected.push(...res.value.questions);
+      allSources.push(...res.value.groundingSources);
+    } else if (isQuotaExhaustedError(res.reason)) {
+      quotaHit = true;
+    }
+  });
+
+  // Top up from zero-quota Wikipedia if deduplication or AI quota reduced count
+  let deduped = deduplicateQuestions(collected, params.excludeHashSet, target);
+  if (deduped.items.length < target) {
+    try {
+      const topUpNeeded = Math.min(24, target - deduped.items.length + 4);
+      const topUp = await curateFromWikipediaFa({
+        category: params.category,
+        difficulty: params.difficulty,
+        topic: params.topic,
+        count: topUpNeeded,
+        allowAiEnrichment: false,
+      });
+      if (!usedMethods.includes('wikipedia-fa')) {
+        usedMethods.push('wikipedia-fa');
+      }
+      collected.push(...topUp.questions);
+      allSources.push(...topUp.groundingSources);
+      deduped = deduplicateQuestions(collected, params.excludeHashSet, target);
+    } catch {
+      // keep what we already gathered
+    }
+  }
+
+  if (deduped.items.length === 0) {
+    throw new Error('دریافت سوال جدید غیرتکراری در این نوبت ممکن نشد.');
+  }
+
+  const uniqueSources = Array.from(
+    new Map(allSources.map((s) => [s.uri, s])).values()
+  ).slice(0, 12);
+
+  return {
+    questions: deduped.items,
+    groundingSources: uniqueSources,
+    usedMethod: 'turbo-bulk',
+    usedMethods,
+    quotaHit,
+    duplicatesFilteredOnServer: deduped.filteredCount,
   };
 }
 
@@ -711,40 +1265,85 @@ async function runMultiMethodCuration(params: {
   topic?: string;
   count: number;
   excludeHints?: string[];
+  excludeHashes?: string[];
+  preferDirectWiki?: boolean;
+  preferPersianOnly?: boolean;
 }) {
-  if (params.method === 'gemini-hydrogen-search') {
-    return curateWithGeminiHydrogenSearch(params);
-  }
-  if (params.method === 'gemini-flash-lite') {
-    return curateWithGeminiFlashLite(params);
-  }
-  if (params.method === 'wikipedia-fa') {
-    return curateFromWikipediaFa({...params, allowAiEnrichment: true});
-  }
-  if (params.method === 'global-trivia') {
-    return curateFromGlobalTrivia(params);
+  const excludeHashSet = new Set<string>(params.excludeHashes ?? []);
+  for (const hint of params.excludeHints ?? []) {
+    excludeHashSet.add(normalizeQuestionHashServer(hint));
   }
 
-  // 'auto-smart': rotate & fallback across free AI models and Persian Wikipedia
-  const attempts: Array<() => Promise<{
+  if (params.method === 'turbo-bulk') {
+    return curateTurboBulk({...params, excludeHashSet});
+  }
+
+  let rawResult: {
     questions: CuratedQuestionOut[];
     groundingSources: Array<{title: string; uri: string}>;
     usedMethod: string;
-  }>> = [
-    () => curateWithGeminiFlashLite(params),
-    () => curateWithGeminiHydrogenSearch(params),
-    () => curateFromWikipediaFa({...params, allowAiEnrichment: false}),
-  ];
+    usedMethods?: string[];
+    quotaHit?: boolean;
+    duplicatesFilteredOnServer?: number;
+  };
 
-  let lastError: unknown;
-  for (const run of attempts) {
-    try {
-      return await run();
-    } catch (err) {
-      lastError = err;
+  if (params.method === 'gemini-hydrogen-search') {
+    rawResult = await curateWithGeminiHydrogenSearch(params);
+  } else if (params.method === 'gemini-flash-lite') {
+    rawResult = await curateWithGeminiFlashLite(params);
+  } else if (params.method === 'wikipedia-fa') {
+    rawResult = await curateFromWikipediaFa({
+      ...params,
+      allowAiEnrichment: !params.preferDirectWiki,
+    });
+  } else if (params.method === 'global-trivia') {
+    rawResult = await curateFromGlobalTrivia({
+      ...params,
+      preferPersianOnly: params.preferPersianOnly ?? false,
+    });
+  } else {
+    // 'auto-smart': rotate & fallback across free AI models and Persian Wikipedia
+    const attempts: Array<() => Promise<{
+      questions: CuratedQuestionOut[];
+      groundingSources: Array<{title: string; uri: string}>;
+      usedMethod: string;
+    }>> = [
+      () => curateWithGeminiFlashLite(params),
+      () => curateWithGeminiHydrogenSearch(params),
+      () => curateFromWikipediaFa({...params, allowAiEnrichment: false}),
+    ];
+
+    let lastError: unknown;
+    let succeeded:
+      | {
+          questions: CuratedQuestionOut[];
+          groundingSources: Array<{title: string; uri: string}>;
+          usedMethod: string;
+        }
+      | undefined;
+    let quotaHit = false;
+
+    for (const run of attempts) {
+      try {
+        succeeded = await run();
+        break;
+      } catch (err) {
+        if (isQuotaExhaustedError(err)) quotaHit = true;
+        lastError = err;
+      }
     }
+    if (!succeeded) {
+      throw lastError ?? new Error('گردآوری سوالات با روش‌های موجود ناموفق بود.');
+    }
+    rawResult = {...succeeded, quotaHit, usedMethods: [succeeded.usedMethod]};
   }
-  throw lastError ?? new Error('گردآوری سوالات با روش‌های موجود ناموفق بود.');
+
+  const deduped = deduplicateQuestions(rawResult.questions, excludeHashSet, params.count);
+  return {
+    ...rawResult,
+    questions: deduped.items,
+    duplicatesFilteredOnServer: deduped.filteredCount,
+  };
 }
 
 async function startServer() {
@@ -823,11 +1422,16 @@ async function startServer() {
       const topic = typeof body.topic === 'string' ? body.topic.slice(0, 120) : undefined;
       const requestedCount = Number(body.count ?? 5);
       const count = Number.isFinite(requestedCount)
-        ? Math.min(8, Math.max(1, Math.trunc(requestedCount)))
+        ? Math.min(24, Math.max(1, Math.trunc(requestedCount)))
         : 5;
       const excludeHints = Array.isArray(body.excludeHints)
-        ? body.excludeHints.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
+        ? body.excludeHints.filter((x: unknown): x is string => typeof x === 'string').slice(0, 80)
         : [];
+      const excludeHashes = Array.isArray(body.excludeHashes)
+        ? body.excludeHashes.filter((x: unknown): x is string => typeof x === 'string').slice(0, 2500)
+        : [];
+      const preferDirectWiki = Boolean(body.preferDirectWiki);
+      const preferPersianOnly = Boolean(body.preferPersianOnly);
 
       const result = await runMultiMethodCuration({
         method,
@@ -836,6 +1440,9 @@ async function startServer() {
         topic,
         count,
         excludeHints,
+        excludeHashes,
+        preferDirectWiki,
+        preferPersianOnly,
       });
 
       res.json(result);
@@ -843,7 +1450,7 @@ async function startServer() {
       if (isQuotaExhaustedError(error)) {
         res.status(429).json({
           error:
-            'سهمیه مدل هوش مصنوعی انتخاب‌شده موقتاً پر شده است. می‌توانید روش «ویکی‌پدیا فارسی زنده» یا «بانک جهانی Trivia» یا «هوشمند چندمدلی» را انتخاب کنید تا بدون محدودیت سهمیه سوال دریافت نمایید.',
+            'سهمیه مدل هوش مصنوعی انتخاب‌شده موقتاً پر شده است. می‌توانید روش «ویکی‌پدیا فارسی زنده» یا «توربو ترکیبی» را انتخاب کنید تا بدون توقف سوال دریافت نمایید.',
         });
         return;
       }

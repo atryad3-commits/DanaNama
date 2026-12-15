@@ -53,6 +53,11 @@ export default function App() {
 
   const autoCurateAttemptedRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
+  const questionsRef = useRef<KnowledgeQuestion[]>(questions);
+
+  useEffect(() => {
+    questionsRef.current = questions;
+  }, [questions]);
 
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -123,11 +128,24 @@ export default function App() {
       difficulty?: DifficultyLevel | 'ALL';
       topic?: string;
       count: number;
+      preferDirectWiki?: boolean;
+      preferPersianOnly?: boolean;
+      extraExcludeHashes?: string[];
+      signal?: AbortSignal;
     }) => {
-      const excludeHints = questions.slice(0, 20).map((q) => q.questionText);
+      const currentPool = questionsRef.current;
+      const excludeHints = currentPool.slice(0, 60).map((q) => q.questionText);
+      const excludeHashes = Array.from(
+        new Set([
+          ...currentPool.map((q) => q.hash),
+          ...(params.extraExcludeHashes ?? []),
+        ])
+      ).slice(0, 2500);
+
       const response = await fetch('/api/questions/curate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
+        signal: params.signal,
         body: JSON.stringify({
           method: params.method ?? CurationMethod.MultiModelAuto,
           category: params.category,
@@ -135,6 +153,9 @@ export default function App() {
           topic: params.topic,
           count: params.count,
           excludeHints,
+          excludeHashes,
+          preferDirectWiki: params.preferDirectWiki ?? false,
+          preferPersianOnly: params.preferPersianOnly ?? false,
         }),
       });
 
@@ -152,6 +173,7 @@ export default function App() {
 
       const stored = await indexedDbRepository.addQuestions(incoming);
       const refreshed = await indexedDbRepository.getActiveQuestions();
+      questionsRef.current = refreshed;
       setQuestions(refreshed);
 
       const updatedMeta = await indexedDbRepository.updateMeta({
@@ -164,9 +186,12 @@ export default function App() {
         added: stored.added,
         skippedDuplicates: stored.skippedDuplicates,
         groundingSources: data.groundingSources ?? [],
+        usedMethods: Array.isArray(data.usedMethods) ? (data.usedMethods as string[]) : [],
+        quotaHit: Boolean(data.quotaHit),
+        duplicatesFilteredOnServer: Number(data.duplicatesFilteredOnServer ?? 0),
       };
     },
-    [questions, scheduleAutoNetworkSync]
+    [scheduleAutoNetworkSync]
   );
 
   // Initial database bootstrap & schema migration + first random question
@@ -560,6 +585,7 @@ export default function App() {
         {activeView === 'curate' && (
           <CuratorHub
             meta={meta}
+            questions={questions}
             totalQuestions={questions.length}
             onCurateFromWeb={runWebCuration}
             onAddManualQuestions={handleAddManualQuestions}

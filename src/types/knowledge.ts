@@ -32,6 +32,7 @@ export enum QuizSelectionMode {
 }
 
 export enum CurationMethod {
+  TurboBulk = 'turbo-bulk',
   MultiModelAuto = 'auto-smart',
   GeminiHydrogenSearch = 'gemini-hydrogen-search',
   GeminiFlashLite = 'gemini-flash-lite',

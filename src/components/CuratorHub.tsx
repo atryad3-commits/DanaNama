@@ -1,12 +1,16 @@
-import React, {useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ExternalLink,
   FileUp,
   Globe,
+  Layers,
   Loader2,
   Plus,
   RefreshCw,
+  Square,
+  Zap,
 } from 'lucide-react';
 import {useOnlineStatus} from '../hooks/usePWAInstall';
 import {
@@ -26,8 +30,18 @@ import {
   sanitizeHttpUrl,
 } from '../utils/importExport';
 
+interface CurationCallResult {
+  added: KnowledgeQuestion[];
+  skippedDuplicates: number;
+  groundingSources: Array<{title: string; uri: string}>;
+  usedMethods?: string[];
+  quotaHit?: boolean;
+  duplicatesFilteredOnServer?: number;
+}
+
 interface CuratorHubProps {
   meta: UserKnowledgeMeta;
+  questions: KnowledgeQuestion[];
   totalQuestions: number;
   onCurateFromWeb: (params: {
     method: CurationMethod;
@@ -35,34 +49,39 @@ interface CuratorHubProps {
     difficulty: DifficultyLevel | 'ALL';
     topic?: string;
     count: number;
-  }) => Promise<{
-    added: KnowledgeQuestion[];
-    skippedDuplicates: number;
-    groundingSources: Array<{title: string; uri: string}>;
-  }>;
+    preferDirectWiki?: boolean;
+    preferPersianOnly?: boolean;
+    extraExcludeHashes?: string[];
+    signal?: AbortSignal;
+  }) => Promise<CurationCallResult>;
   onAddManualQuestions: (
     inputs: NewQuestionInput[]
   ) => Promise<{added: KnowledgeQuestion[]; skippedDuplicates: number}>;
   onToggleAutoCurate: (enabled: boolean) => Promise<void>;
 }
 
-type CuratorTab = 'web' | 'manual' | 'import';
+type CuratorTab = 'web' | 'bulk' | 'manual' | 'import';
 
 const METHOD_OPTIONS: Array<{value: CurationMethod; label: string; hint: string}> = [
   {
+    value: CurationMethod.TurboBulk,
+    label: 'توربو ترکیبی هم‌زمان (سریع‌ترین و متنوع‌ترین)',
+    hint: 'به‌صورت هم‌زمان از Gemini 3.5 Flash Lite، Gemini 4 Hydrogen + جستجوی وب و ویکی‌پدیا فارسی سوال می‌سازد و تکراری‌ها را در سرور حذف می‌کند.',
+  },
+  {
     value: CurationMethod.MultiModelAuto,
-    label: 'هوشمند چندمدلی و چندمنبعی (توصیه‌شده)',
+    label: 'هوشمند چندمدلی و چندمنبعی',
     hint: 'مدل‌های رایگان Gemini 3.5 Flash Lite و Gemini 4 Hydrogen را همراه با ویکی‌پدیا فارسی به‌طور خودکار جابه‌جا می‌کند.',
   },
   {
     value: CurationMethod.WikipediaFa,
     label: 'ویکی‌پدیا فارسی زنده (رایگان و بدون محدودیت سهمیه)',
-    hint: 'مقالات واقعی ویکی‌پدیا فارسی را واکشی و با هوش مصنوعی رایگان یا موتور مستقیم به سوال چهارگزینه‌ای تبدیل می‌کند.',
+    hint: 'مقالات واقعی ویکی‌پدیا فارسی را به‌صورت موازی واکشی و به سوال چهارگزینه‌ای دسته‌بندی‌شده تبدیل می‌کند.',
   },
   {
     value: CurationMethod.GlobalTrivia,
     label: 'بانک جهانی Open Trivia & Trivia API',
-    hint: 'سوالات دسته‌بندی‌شده بر اساس سختی را از دو پایگاه آزاد جهانی دریافت و با مدل رایگان به فارسی ترجمه می‌کند.',
+    hint: 'سوالات دسته‌بندی‌شده بر اساس موضوع و سختی را از دو پایگاه آزاد جهانی دریافت و به فارسی ترجمه می‌کند.',
   },
   {
     value: CurationMethod.GeminiFlashLite,
@@ -76,8 +95,18 @@ const METHOD_OPTIONS: Array<{value: CurationMethod; label: string; hint: string}
   },
 ];
 
+const BULK_TARGETS = [20, 50, 100, 200] as const;
+
+function formatElapsedTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  if (m === 0) return `${formatPersianNumber(s)} ثانیه`;
+  return `${formatPersianNumber(m)} دقیقه و ${formatPersianNumber(s)} ثانیه`;
+}
+
 export const CuratorHub: React.FC<CuratorHubProps> = ({
   meta,
+  questions,
   totalQuestions,
   onCurateFromWeb,
   onAddManualQuestions,
@@ -87,21 +116,64 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const [activeTab, setActiveTab] = useState<CuratorTab>('web');
   const [bannerLoadError, setBannerLoadError] = useState(false);
 
-  // Multi-method web curation state
+  // Single-batch web curation state
   const [curationMethod, setCurationMethod] = useState<CurationMethod>(
-    CurationMethod.MultiModelAuto
+    CurationMethod.TurboBulk
   );
   const [webCategory, setWebCategory] = useState<QuestionCategory | 'ALL'>('ALL');
   const [webDifficulty, setWebDifficulty] = useState<DifficultyLevel | 'ALL'>('ALL');
   const [webTopic, setWebTopic] = useState('');
-  const [webCount, setWebCount] = useState<number>(5);
+  const [webCount, setWebCount] = useState<number>(10);
   const [isCurating, setIsCurating] = useState(false);
   const [curateError, setCurateError] = useState<string | null>(null);
-  const [curateResult, setCurateResult] = useState<{
-    added: KnowledgeQuestion[];
-    skippedDuplicates: number;
-    groundingSources: Array<{title: string; uri: string}>;
-  } | null>(null);
+  const [curateResult, setCurateResult] = useState<CurationCallResult | null>(null);
+
+  // Rapid bulk multi-wave builder state
+  const [bulkTarget, setBulkTarget] = useState<number>(50);
+  const [bulkCategoryMode, setBulkCategoryMode] = useState<'BALANCED' | QuestionCategory>('BALANCED');
+  const [bulkDifficulty, setBulkDifficulty] = useState<DifficultyLevel | 'ALL'>('ALL');
+  const [bulkStrategy, setBulkStrategy] = useState<
+    CurationMethod.TurboBulk | CurationMethod.WikipediaFa | CurationMethod.MultiModelAuto
+  >(CurationMethod.TurboBulk);
+  const [bulkTopic, setBulkTopic] = useState('');
+  const [isBulkRunning, setIsBulkRunning] = useState(false);
+  const [bulkAddedList, setBulkAddedList] = useState<KnowledgeQuestion[]>([]);
+  const [bulkAddedCount, setBulkAddedCount] = useState(0);
+  const [bulkSkippedCount, setBulkSkippedCount] = useState(0);
+  const [bulkWavesDone, setBulkWavesDone] = useState(0);
+  const [bulkElapsedSec, setBulkElapsedSec] = useState(0);
+  const [bulkStatusText, setBulkStatusText] = useState<string | null>(null);
+  const [bulkQuotaNotice, setBulkQuotaNotice] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+
+  const bulkAbortRef = useRef<AbortController | null>(null);
+  const bulkCancelledRef = useRef(false);
+
+  useEffect(() => {
+    if (!isBulkRunning) return;
+    const id = window.setInterval(() => {
+      setBulkElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isBulkRunning]);
+
+  useEffect(() => {
+    return () => {
+      bulkCancelledRef.current = true;
+      bulkAbortRef.current?.abort();
+    };
+  }, []);
+
+  const categoryCounts = useMemo(() => {
+    const map = new Map<QuestionCategory, number>();
+    for (const cat of Object.values(QuestionCategory)) {
+      map.set(cat, 0);
+    }
+    for (const q of questions) {
+      map.set(q.category, (map.get(q.category) ?? 0) + 1);
+    }
+    return map;
+  }, [questions]);
 
   // Manual entry state
   const [mCategory, setMCategory] = useState<QuestionCategory>(QuestionCategory.ScienceTech);
@@ -143,6 +215,168 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       );
     } finally {
       setIsCurating(false);
+    }
+  };
+
+  const handleStopBulk = () => {
+    bulkCancelledRef.current = true;
+    bulkAbortRef.current?.abort();
+    setBulkStatusText('عملیات توسط شما متوقف شد؛ تمامی سوالات دریافت‌شده تا این لحظه ذخیره شده‌اند.');
+  };
+
+  const handleStartBulkBuild = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) {
+      setBulkError('برای ساخت انبوه بانک سوالات از منابع آنلاین باید به اینترنت متصل باشید.');
+      return;
+    }
+
+    bulkCancelledRef.current = false;
+    const controller = new AbortController();
+    bulkAbortRef.current = controller;
+
+    setIsBulkRunning(true);
+    setBulkAddedList([]);
+    setBulkAddedCount(0);
+    setBulkSkippedCount(0);
+    setBulkWavesDone(0);
+    setBulkElapsedSec(0);
+    setBulkError(null);
+    setBulkQuotaNotice(null);
+    setBulkStatusText('در حال برنامه‌ریزی موج‌های دریافت و دسته‌بندی متوازن...');
+
+    const orderedCategories: Array<QuestionCategory | 'ALL'> =
+      bulkCategoryMode === 'BALANCED'
+        ? [...Object.values(QuestionCategory)].sort(
+            (a, b) => (categoryCounts.get(a) ?? 0) - (categoryCounts.get(b) ?? 0)
+          )
+        : [bulkCategoryMode];
+
+    const sessionExtraHashes = new Set<string>();
+    let totalAdded = 0;
+    let totalSkipped = 0;
+    let waveIdx = 0;
+    let quotaExhaustedInSession = false;
+    let consecutiveEmptyRounds = 0;
+    const maxWaves = Math.ceil(bulkTarget / 8) + 6;
+
+    try {
+      while (totalAdded < bulkTarget && waveIdx < maxWaves && !bulkCancelledRef.current) {
+        const remaining = bulkTarget - totalAdded;
+        const parallelSlots = remaining > 22 ? 2 : 1;
+        const wavePromises: Array<Promise<CurationCallResult>> = [];
+        const activeCategories: Array<QuestionCategory | 'ALL'> = [];
+
+        for (let slot = 0; slot < parallelSlots; slot += 1) {
+          if (waveIdx + slot >= maxWaves) break;
+          const cat = orderedCategories[(waveIdx + slot) % orderedCategories.length];
+          activeCategories.push(cat);
+          const remainingEstimate = Math.max(1, bulkTarget - totalAdded - slot * 16);
+          const countForWave = Math.min(20, Math.max(6, remainingEstimate + 2));
+
+          const activeMethod =
+            quotaExhaustedInSession || bulkStrategy === CurationMethod.WikipediaFa
+              ? CurationMethod.WikipediaFa
+              : bulkStrategy;
+
+          const preferDirectWiki =
+            quotaExhaustedInSession || bulkStrategy === CurationMethod.WikipediaFa;
+
+          const callPromise = onCurateFromWeb({
+            method: activeMethod,
+            category: cat,
+            difficulty: bulkDifficulty,
+            topic: bulkTopic.trim() || undefined,
+            count: countForWave,
+            preferDirectWiki,
+            preferPersianOnly: true,
+            extraExcludeHashes: Array.from(sessionExtraHashes).slice(-400),
+            signal: controller.signal,
+          }).then((res) => {
+            for (const q of res.added) {
+              sessionExtraHashes.add(q.hash);
+            }
+            totalAdded += res.added.length;
+            totalSkipped += res.skippedDuplicates + (res.duplicatesFilteredOnServer ?? 0);
+
+            if (res.quotaHit && !quotaExhaustedInSession && bulkStrategy !== CurationMethod.WikipediaFa) {
+              quotaExhaustedInSession = true;
+              setBulkQuotaNotice(
+                'سهمیه موقت مدل هوش مصنوعی پر شد؛ ادامه موج‌ها به‌صورت خودکار با موتور سریع ویکی‌پدیا فارسی (بدون محدودیت سهمیه) ادامه یافت.'
+              );
+            }
+
+            setBulkAddedCount(totalAdded);
+            setBulkSkippedCount(totalSkipped);
+            setBulkWavesDone((prev) => prev + 1);
+            if (res.added.length > 0) {
+              setBulkAddedList((prev) => [...res.added, ...prev].slice(0, 24));
+            }
+            return res;
+          });
+
+          wavePromises.push(callPromise);
+        }
+
+        setBulkStatusText(
+          `در حال دریافت هم‌زمان برای: ${activeCategories
+            .map((c) => (c === 'ALL' ? 'همه موضوعات' : c))
+            .join(' و ')}...`
+        );
+
+        const settled = await Promise.allSettled(wavePromises);
+        waveIdx += parallelSlots;
+
+        if (bulkCancelledRef.current) break;
+
+        let addedInRound = 0;
+        let roundErrors = 0;
+        for (const s of settled) {
+          if (s.status === 'fulfilled') {
+            addedInRound += s.value.added.length;
+          } else {
+            roundErrors += 1;
+            const errMsg = s.reason instanceof Error ? s.reason.message : String(s.reason);
+            if (errMsg.includes('429') || errMsg.includes('سهمیه')) {
+              quotaExhaustedInSession = true;
+              setBulkQuotaNotice(
+                'سهمیه موقت مدل هوش مصنوعی پر شد؛ ادامه موج‌ها به‌صورت خودکار با موتور سریع ویکی‌پدیا فارسی (بدون محدودیت سهمیه) ادامه یافت.'
+              );
+            }
+          }
+        }
+
+        if (addedInRound === 0) {
+          consecutiveEmptyRounds += 1;
+          if (roundErrors === settled.length && !quotaExhaustedInSession) {
+            setBulkError('خطایی در دریافت آخرین موج رخ داد؛ می‌توانید عملیات را متوقف یا دوباره اجرا کنید.');
+            break;
+          }
+          if (consecutiveEmptyRounds >= 4) {
+            setBulkStatusText(
+              'در این محور/فیلتر بیشتر موارد موجود تکراری بودند؛ عملیات برای حفظ کیفیت متوقف شد.'
+            );
+            break;
+          }
+        } else {
+          consecutiveEmptyRounds = 0;
+        }
+      }
+
+      if (!bulkCancelledRef.current && totalAdded >= bulkTarget) {
+        setBulkStatusText(
+          `تولید انبوه کامل شد! ${formatPersianNumber(totalAdded)} سوال جدید غیرتکراری با موفقیت در دیتابیس ذخیره شد.`
+        );
+      }
+    } catch (err) {
+      if (!bulkCancelledRef.current) {
+        setBulkError(
+          err instanceof Error ? err.message : 'خطا در اجرای ساخت انبوه بانک سوالات.'
+        );
+      }
+    } finally {
+      setIsBulkRunning(false);
+      bulkAbortRef.current = null;
     }
   };
 
@@ -271,7 +505,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       </section>
 
       {/* Curator Mode Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit">
         <button
           type="button"
           onClick={() => setActiveTab('web')}
@@ -283,6 +517,18 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
         >
           <Globe className="w-3.5 h-3.5" aria-hidden="true" />
           <span>گردآوری چندمدلی و وب</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('bulk')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'bulk'
+              ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>ساخت سریع بانک بزرگ (انبوه)</span>
         </button>
         <button
           type="button"
@@ -388,7 +634,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-              <div className="md:col-span-8">
+              <div className="md:col-span-7">
                 <label
                   className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
                   htmlFor="web-topic"
@@ -410,7 +656,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
                   htmlFor="web-count"
                 >
-                  تعداد سوال
+                  تعداد در نوبت
                 </label>
                 <select
                   id="web-count"
@@ -418,13 +664,14 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   onChange={(e) => setWebCount(Number(e.target.value))}
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
-                  <option value={3}>۳ سوال</option>
                   <option value={5}>۵ سوال</option>
-                  <option value={8}>۸ سوال</option>
+                  <option value={10}>۱۰ سوال</option>
+                  <option value={16}>۱۶ سوال</option>
+                  <option value={24}>۲۴ سوال (حداکثر تک‌نوبت)</option>
                 </select>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="md:col-span-3">
                 <button
                   type="submit"
                   disabled={isCurating || !isOnline}
@@ -465,13 +712,22 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                   <span>
                     {formatPersianNumber(curateResult.added.length)} سوال جدید گردآوری و برای همیشه در دیتابیس ذخیره شد
-                    {curateResult.skippedDuplicates > 0
-                      ? ` (${formatPersianNumber(curateResult.skippedDuplicates)} مورد تکراری حذف شد)`
+                    {curateResult.skippedDuplicates + (curateResult.duplicatesFilteredOnServer ?? 0) > 0
+                      ? ` (${formatPersianNumber(curateResult.skippedDuplicates + (curateResult.duplicatesFilteredOnServer ?? 0))} مورد تکراری حذف شد)`
                       : ''}
                     .
                   </span>
                 </div>
               </div>
+
+              {curateResult.quotaHit && (
+                <div className="flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5 text-xs text-[var(--warning-text)]">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    سهمیه مدل هوش مصنوعی در بخشی از این درخواست پر شده بود و کمبود آن به‌طور خودکار با ویکی‌پدیا فارسی زنده تکمیل شد.
+                  </span>
+                </div>
+              )}
 
               {curateResult.groundingSources.length > 0 && (
                 <div className="text-xs text-[var(--text-secondary)]">
@@ -518,6 +774,287 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     </p>
                     <p className="mt-1 text-xs text-[var(--success-ink)]">
                       پاسخ صحیح: {q.options[q.correctIndex]}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeTab === 'bulk' && (
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-6 shadow-[var(--card-shadow)]">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <Layers className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <span>ساخت سریع بانک بزرگ سوالات (موجی و موازی)</span>
+              </h2>
+              <p className="mt-1.5 text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+                با اجرای موج‌های موازی و حذف خودکار سوالات تکراری، در زمان کوتاه صدها پرسش غیرتکراری را در دسته‌های خلوت‌تر ذخیره کنید. هر موج بلافاصله در دیتابیس محلی ثبت می‌شود.
+              </p>
+            </div>
+            <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+              موجودی فعلی بانک: <strong className="text-[var(--text-primary)]">{formatPersianNumber(totalQuestions)}</strong> سوال
+            </div>
+          </div>
+
+          <form onSubmit={handleStartBulkBuild} className="space-y-5">
+            <div>
+              <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
+                هدف تعداد سوالات جدید برای افزودن به بانک
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {BULK_TARGETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={isBulkRunning}
+                    onClick={() => setBulkTarget(preset)}
+                    className={`px-4 py-2 rounded-lg border text-xs font-semibold tabular-nums transition-colors cursor-pointer disabled:opacity-50 ${
+                      bulkTarget === preset
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    {formatPersianNumber(preset)} سوال جدید
+                  </button>
+                ))}
+                <div className="flex items-center gap-2 mr-auto">
+                  <label htmlFor="bulk-custom-count" className="text-xs text-[var(--text-secondary)]">
+                    تعداد دلخواه:
+                  </label>
+                  <input
+                    id="bulk-custom-count"
+                    type="number"
+                    min={10}
+                    max={300}
+                    step={5}
+                    disabled={isBulkRunning}
+                    value={bulkTarget}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setBulkTarget(Math.min(300, Math.max(10, Math.trunc(val))));
+                      }
+                    }}
+                    className="w-20 h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-2.5 text-sm text-center tabular-nums text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-5">
+                <label
+                  htmlFor="bulk-strategy"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  موتور سرعت و منبع تولید
+                </label>
+                <select
+                  id="bulk-strategy"
+                  disabled={isBulkRunning}
+                  value={bulkStrategy}
+                  onChange={(e) =>
+                    setBulkStrategy(
+                      e.target.value as
+                        | CurationMethod.TurboBulk
+                        | CurationMethod.WikipediaFa
+                        | CurationMethod.MultiModelAuto
+                    )
+                  }
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
+                >
+                  <option value={CurationMethod.TurboBulk}>
+                    توربو چندمنبعی (AI + ویکی‌پدیا فارسی — حداکثر سرعت)
+                  </option>
+                  <option value={CurationMethod.WikipediaFa}>
+                    ویکی‌پدیا فارسی انبوه (بدون مصرف سهمیه AI و بدون توقف)
+                  </option>
+                  <option value={CurationMethod.MultiModelAuto}>
+                    چرخش هوشمند مدل‌های Gemini + جستجوی وب
+                  </option>
+                </select>
+              </div>
+
+              <div className="md:col-span-4">
+                <label
+                  htmlFor="bulk-category"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  توزیع دسته‌بندی‌ها
+                </label>
+                <select
+                  id="bulk-category"
+                  disabled={isBulkRunning}
+                  value={bulkCategoryMode}
+                  onChange={(e) =>
+                    setBulkCategoryMode(e.target.value as 'BALANCED' | QuestionCategory)
+                  }
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
+                >
+                  <option value="BALANCED">توزیع متوازن در همه ۸ دسته (اولویت با دسته‌های خلوت)</option>
+                  {Object.values(QuestionCategory).map((c) => (
+                    <option key={c} value={c}>
+                      فقط دسته: {c} ({formatPersianNumber(categoryCounts.get(c) ?? 0)} موجود)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="bulk-diff"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  سطح سختی
+                </label>
+                <select
+                  id="bulk-diff"
+                  disabled={isBulkRunning}
+                  value={bulkDifficulty}
+                  onChange={(e) => setBulkDifficulty(e.target.value as DifficultyLevel | 'ALL')}
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
+                >
+                  <option value="ALL">ترکیبی و متوازن</option>
+                  {Object.values(DifficultyLevel).map((d) => (
+                    <option key={d} value={d}>
+                      سطح {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div className="md:col-span-8">
+                <label
+                  htmlFor="bulk-topic"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  محور موضوعی تخصصی (اختیاری — برای تنوع حداکثری خالی بگذارید)
+                </label>
+                <input
+                  id="bulk-topic"
+                  type="text"
+                  disabled={isBulkRunning}
+                  value={bulkTopic}
+                  onChange={(e) => setBulkTopic(e.target.value)}
+                  placeholder="مثلاً: جغرافیای جهان، اختراعات قرن بیستم، تاریخ ادبیات"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+
+              <div className="md:col-span-4 flex items-center gap-2">
+                {!isBulkRunning ? (
+                  <button
+                    type="submit"
+                    disabled={!isOnline}
+                    className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <Zap className="w-4 h-4" aria-hidden="true" />
+                    <span>شروع ساخت سریع {formatPersianNumber(bulkTarget)} سوال</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStopBulk}
+                    className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 text-xs font-semibold text-[var(--danger-text)] hover:opacity-90 transition-colors cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>توقف عملیات (ذخیره‌شده‌ها حفظ می‌شوند)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+
+          {(isBulkRunning || bulkAddedCount > 0 || bulkStatusText) && (
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                  {isBulkRunning ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-ink)]" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[var(--success-ink)]" aria-hidden="true" />
+                  )}
+                  <span>{bulkStatusText}</span>
+                </div>
+                <span className="text-xs font-semibold text-[var(--accent-ink)] tabular-nums">
+                  {formatPersianNumber(Math.min(100, Math.round((bulkAddedCount / Math.max(1, bulkTarget)) * 100)))}٪
+                </span>
+              </div>
+
+              <div className="h-2.5 w-full rounded-full bg-[var(--bg-input)] border border-[var(--border-hairline)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--accent)] transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.round((bulkAddedCount / Math.max(1, bulkTarget)) * 100))}%`,
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
+                  <span className="text-[var(--text-secondary)] block">افزوده‌شده جدید</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--success-ink)] tabular-nums">
+                    {formatPersianNumber(bulkAddedCount)} / {formatPersianNumber(bulkTarget)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
+                  <span className="text-[var(--text-secondary)] block">تکراری حذف‌شده</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatPersianNumber(bulkSkippedCount)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
+                  <span className="text-[var(--text-secondary)] block">موج‌های تکمیل‌شده</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatPersianNumber(bulkWavesDone)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
+                  <span className="text-[var(--text-secondary)] block">زمان سپری‌شده</span>
+                  <strong className="mt-1 block text-sm font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatElapsedTime(bulkElapsedSec)}
+                  </strong>
+                </div>
+              </div>
+
+              {bulkQuotaNotice && (
+                <div className="flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5 text-xs text-[var(--warning-text)]">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{bulkQuotaNotice}</span>
+                </div>
+              )}
+
+              {bulkError && (
+                <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
+                  {bulkError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {bulkAddedList.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                آخرین سوالات افزوده‌شده در این عملیات ({formatPersianNumber(bulkAddedList.length)} مورد اخیر):
+              </p>
+              <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] overflow-hidden max-h-[380px] overflow-y-auto">
+                {bulkAddedList.map((q) => (
+                  <div key={q.id} className="p-3.5 bg-[var(--bg-input)]">
+                    <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>سطح {q.difficulty}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{q.curatedBy || q.sourceName}</span>
+                    </div>
+                    <p className="mt-1 font-serif text-sm font-semibold text-[var(--text-primary)] line-clamp-2">
+                      {q.questionText}
                     </p>
                   </div>
                 ))}
