@@ -13,7 +13,19 @@ import {INetworkSyncTransport} from './storageAdapter';
 
 function normalizeBaseUrl(customUrl?: string): string {
   const trimmed = (customUrl ?? '').trim().replace(/\/+$/, '');
-  return trimmed;
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('نشانی سرور باید با http:// یا https:// آغاز شود.');
+    }
+    return parsed.href.replace(/\/+$/, '');
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('http://')) {
+      throw err;
+    }
+    throw new Error('فرمت نشانی سرور شبکه معتبر نیست (مثال: http://192.168.1.10:3000).');
+  }
 }
 
 export const httpSyncTransport: INetworkSyncTransport = {

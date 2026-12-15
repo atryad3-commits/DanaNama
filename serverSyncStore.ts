@@ -94,12 +94,43 @@ async function writeDbFileAtomic(data: NetworkDatabaseFile): Promise<void> {
   await fs.rename(tmpFile, DB_FILE);
 }
 
+const ALLOWED_CATEGORIES = new Set([
+  'تاریخ و تمدن',
+  'علوم و فناوری',
+  'جغرافیا و ملل',
+  'ادبیات و هنر',
+  'نجوم و فضا',
+  'طبیعت و زیست‌شناسی',
+  'اقتصاد و جامعه',
+  'ورزش و فرهنگ عمومی',
+]);
+
+const ALLOWED_DIFFICULTIES = new Set(['آسان', 'متوسط', 'دشوار']);
+
+function sanitizeSafeHttpUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1000) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): ServerQuestionRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const q = raw as Record<string, unknown>;
-  const id = typeof q.id === 'string' && q.id.trim() ? q.id.trim() : '';
-  const questionText = typeof q.questionText === 'string' ? q.questionText.trim() : '';
-  const optionsRaw = Array.isArray(q.options) ? q.options.map((o) => String(o).trim()) : [];
+  const id = typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 100) : '';
+  const questionText =
+    typeof q.questionText === 'string' ? q.questionText.trim().slice(0, 2000) : '';
+  const optionsRaw = Array.isArray(q.options)
+    ? q.options.map((o) => String(o).trim().slice(0, 400))
+    : [];
   if (!id || questionText.length < 3 || optionsRaw.length !== 4 || optionsRaw.some((o) => !o)) {
     return null;
   }
@@ -109,48 +140,85 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
       ? q.correctIndex
       : 0;
 
-  const historyRaw = Array.isArray(q.answerHistory) ? q.answerHistory : [];
+  const historyRaw = Array.isArray(q.answerHistory) ? q.answerHistory.slice(0, 500) : [];
   const answerHistory: ServerAnswerRecord[] = [];
   for (const h of historyRaw) {
     if (!h || typeof h !== 'object') continue;
     const hr = h as Record<string, unknown>;
     if (typeof hr.id !== 'string' || typeof hr.answeredAt !== 'string') continue;
+    const rawSel =
+      typeof hr.selectedIndex === 'number' && Number.isInteger(hr.selectedIndex)
+        ? hr.selectedIndex
+        : 0;
+    const safeSel = rawSel >= 0 && rawSel <= 3 ? rawSel : 0;
+    const rawCor =
+      typeof hr.correctIndex === 'number' && Number.isInteger(hr.correctIndex)
+        ? hr.correctIndex
+        : correctIndex;
+    const safeCor = rawCor >= 0 && rawCor <= 3 ? rawCor : correctIndex;
     answerHistory.push({
-      id: hr.id,
-      answeredAt: hr.answeredAt,
-      selectedIndex: typeof hr.selectedIndex === 'number' ? hr.selectedIndex : 0,
-      correctIndex: typeof hr.correctIndex === 'number' ? hr.correctIndex : correctIndex,
+      id: hr.id.slice(0, 100),
+      answeredAt: hr.answeredAt.slice(0, 64),
+      selectedIndex: safeSel,
+      correctIndex: safeCor,
       isCorrect: Boolean(hr.isCorrect),
-      pointsEarned: typeof hr.pointsEarned === 'number' ? hr.pointsEarned : 0,
-      deviceId: typeof hr.deviceId === 'string' ? hr.deviceId : undefined,
+      pointsEarned:
+        typeof hr.pointsEarned === 'number' && Number.isFinite(hr.pointsEarned) && hr.pointsEarned >= 0
+          ? Math.min(1000, Math.trunc(hr.pointsEarned))
+          : 0,
+      deviceId: typeof hr.deviceId === 'string' ? hr.deviceId.slice(0, 80) : undefined,
     });
   }
 
-  const createdAt = typeof q.createdAt === 'string' ? q.createdAt : new Date().toISOString();
-  const updatedAt = typeof q.updatedAt === 'string' ? q.updatedAt : createdAt;
+  const createdAt =
+    typeof q.createdAt === 'string' ? q.createdAt.slice(0, 64) : new Date().toISOString();
+  const updatedAt = typeof q.updatedAt === 'string' ? q.updatedAt.slice(0, 64) : createdAt;
+
+  const rawCategory = typeof q.category === 'string' ? q.category.trim() : '';
+  const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : 'علوم و فناوری';
+
+  const rawDifficulty = typeof q.difficulty === 'string' ? q.difficulty.trim() : '';
+  const difficulty = ALLOWED_DIFFICULTIES.has(rawDifficulty) ? rawDifficulty : 'متوسط';
 
   return {
     id,
-    hash: typeof q.hash === 'string' && q.hash ? q.hash : normalizeHash(questionText),
-    category: typeof q.category === 'string' ? q.category : 'علوم و فناوری',
+    hash:
+      typeof q.hash === 'string' && q.hash
+        ? q.hash.slice(0, 2000)
+        : normalizeHash(questionText),
+    category,
     questionText,
     options: [optionsRaw[0], optionsRaw[1], optionsRaw[2], optionsRaw[3]],
     correctIndex,
-    explanation: typeof q.explanation === 'string' ? q.explanation : '',
-    sourceName: typeof q.sourceName === 'string' ? q.sourceName : 'منبع شبکه',
-    sourceUrl: typeof q.sourceUrl === 'string' && q.sourceUrl.trim() ? q.sourceUrl.trim() : undefined,
-    curatedBy: typeof q.curatedBy === 'string' && q.curatedBy.trim() ? q.curatedBy.trim() : undefined,
-    difficulty: typeof q.difficulty === 'string' ? q.difficulty : 'متوسط',
-    shownCount: typeof q.shownCount === 'number' && q.shownCount >= 0 ? Math.trunc(q.shownCount) : 0,
-    lastShownAt: typeof q.lastShownAt === 'string' ? q.lastShownAt : null,
+    explanation: typeof q.explanation === 'string' ? q.explanation.trim().slice(0, 4000) : '',
+    sourceName:
+      typeof q.sourceName === 'string' && q.sourceName.trim()
+        ? q.sourceName.trim().slice(0, 240)
+        : 'منبع شبکه',
+    sourceUrl: sanitizeSafeHttpUrl(q.sourceUrl),
+    curatedBy:
+      typeof q.curatedBy === 'string' && q.curatedBy.trim()
+        ? q.curatedBy.trim().slice(0, 160)
+        : undefined,
+    difficulty,
+    shownCount:
+      typeof q.shownCount === 'number' && Number.isFinite(q.shownCount) && q.shownCount >= 0
+        ? Math.min(1000000, Math.trunc(q.shownCount))
+        : 0,
+    lastShownAt: typeof q.lastShownAt === 'string' ? q.lastShownAt.slice(0, 64) : null,
     answerHistory,
     createdAt,
     updatedAt,
-    revision: typeof q.revision === 'number' && q.revision >= 1 ? Math.trunc(q.revision) : 1,
+    revision:
+      typeof q.revision === 'number' && Number.isFinite(q.revision) && q.revision >= 1
+        ? Math.trunc(q.revision)
+        : 1,
     originDeviceId:
-      typeof q.originDeviceId === 'string' && q.originDeviceId ? q.originDeviceId : fallbackDeviceId,
-    deletedAt: typeof q.deletedAt === 'string' ? q.deletedAt : null,
-    origin: typeof q.origin === 'string' ? q.origin : 'manual',
+      typeof q.originDeviceId === 'string' && q.originDeviceId
+        ? q.originDeviceId.slice(0, 80)
+        : fallbackDeviceId.slice(0, 80),
+    deletedAt: typeof q.deletedAt === 'string' ? q.deletedAt.slice(0, 64) : null,
+    origin: typeof q.origin === 'string' ? q.origin.slice(0, 40) : 'manual',
   };
 }
 

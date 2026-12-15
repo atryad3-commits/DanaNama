@@ -1,5 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {
+  BarChart3,
   CheckCircle2,
   ExternalLink,
   Eye,
@@ -15,12 +16,19 @@ import {
   KnowledgeQuestion,
   QuestionCategory,
   QuestionOrigin,
+  UserKnowledgeMeta,
 } from '../types/knowledge';
-import {formatPersianDate, formatPersianNumber} from '../utils/importExport';
+import {computeKnowledgeAnalytics} from '../utils/analytics';
+import {
+  formatPersianDate,
+  formatPersianNumber,
+  sanitizeHttpUrl,
+} from '../utils/importExport';
 import {QuestionEditorModal} from './QuestionEditorModal';
 
 interface CatalogViewProps {
   questions: KnowledgeQuestion[];
+  meta: UserKnowledgeMeta;
   onStartFilteredQuiz: (category: QuestionCategory | 'ALL', difficulty: DifficultyLevel | 'ALL') => void;
   onPracticeSingleQuestion: (question: KnowledgeQuestion) => void;
   onCorrectQuestion: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
@@ -42,6 +50,7 @@ const DIFFICULTY_DESC: Record<DifficultyLevel, string> = {
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
   questions,
+  meta,
   onStartFilteredQuiz,
   onPracticeSingleQuestion,
   onCorrectQuestion,
@@ -54,6 +63,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [inspectingQuestion, setInspectingQuestion] = useState<KnowledgeQuestion | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<KnowledgeQuestion | null>(null);
+
+  const analytics = useMemo(
+    () => computeKnowledgeAnalytics(questions, meta),
+    [questions, meta]
+  );
+  const maxDayTotal = Math.max(1, ...analytics.last7Days.map((d) => d.total));
 
   const categorySummaries = useMemo(() => {
     return Object.values(QuestionCategory).map((cat) => {
@@ -254,6 +269,104 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             })}
           </div>
         )}
+      </section>
+
+      {/* Real Learning Activity & Difficulty Distribution Analytics */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 rounded-xl border border-[#E5E0D5] bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E0D5]">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#1E3A8A]" aria-hidden="true" />
+              <h2 className="font-serif text-base font-bold text-[#1C1917]">
+                روند پاسخ‌گویی ۷ روز گذشته
+              </h2>
+            </div>
+            <span className="text-xs text-[#57534E] tabular-nums">
+              امروز: {formatPersianNumber(analytics.todayAnswered)} از هدف{' '}
+              {formatPersianNumber(analytics.dailyGoal)} سوال
+            </span>
+          </div>
+
+          <div className="mt-5 grid grid-cols-7 gap-3 items-end h-32">
+            {analytics.last7Days.map((day) => {
+              const totalPct = Math.round((day.total / maxDayTotal) * 100);
+              const correctPct =
+                day.total > 0 ? Math.round((day.correct / maxDayTotal) * 100) : 0;
+              return (
+                <div
+                  key={day.dateKey}
+                  className="flex flex-col items-center gap-1.5 h-full justify-end"
+                  title={`${day.label}: ${formatPersianNumber(day.total)} پاسخ (${formatPersianNumber(day.correct)} صحیح)`}
+                >
+                  <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
+                    {formatPersianNumber(day.total)}
+                  </span>
+                  <div className="w-full max-w-[30px] flex-1 flex items-end bg-[#F3EFE7] rounded-md overflow-hidden">
+                    <div
+                      className="w-full bg-[#1E3A8A]/25 relative transition-all duration-200 rounded-t-md"
+                      style={{height: `${day.total > 0 ? Math.max(8, totalPct) : 0}%`}}
+                    >
+                      <div
+                        className="absolute bottom-0 inset-x-0 bg-[#15803D] rounded-t-md"
+                        style={{
+                          height:
+                            totalPct > 0 ? `${Math.round((correctPct / totalPct) * 100)}%` : '0%',
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-[#78716C] truncate max-w-full">
+                    {day.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center gap-5 text-[11px] text-[#78716C]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-[#15803D]" aria-hidden="true" />
+              <span>پاسخ صحیح</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-[#1E3A8A]/25" aria-hidden="true" />
+              <span>سایر پاسخ‌ها</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 rounded-xl border border-[#E5E0D5] bg-white p-6 flex flex-col justify-between">
+          <div>
+            <h2 className="font-serif text-base font-bold text-[#1C1917] pb-3 border-b border-[#E5E0D5]">
+              توازن سطح دشواری بانک سوالات
+            </h2>
+            <div className="mt-4 space-y-3.5">
+              {analytics.difficultyDistribution.map((item) => (
+                <div key={item.difficulty} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#1C1917]">سطح {item.difficulty}</span>
+                    <span className="text-[#57534E] tabular-nums">
+                      {formatPersianNumber(item.count)} سوال ({formatPersianNumber(item.percent)}٪)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-md bg-[#F3EFE7] overflow-hidden">
+                    <div
+                      className="h-full bg-[#1E3A8A] rounded-md transition-all duration-200"
+                      style={{width: `${item.percent}%`}}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <p className="mt-4 pt-3 border-t border-[#F3EFE7] text-xs text-[#57534E] tabular-nums">
+            سوالات نیازمند مرور هوشمند یا دیده‌نشده:{' '}
+            <strong className="text-[#1C1917]">
+              {formatPersianNumber(analytics.dueForSmartReviewCount)}
+            </strong>{' '}
+            مورد
+          </p>
+        </div>
       </section>
 
       {/* Searchable Archive Table with Difficulty, Exposure Count & Last Answer */}
@@ -492,11 +605,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <p>{inspectingQuestion.explanation}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
                 <span>منبع: {inspectingQuestion.sourceName}</span>
-                {inspectingQuestion.sourceUrl && (
+                {sanitizeHttpUrl(inspectingQuestion.sourceUrl) && (
                   <>
                     <span aria-hidden="true">·</span>
                     <a
-                      href={inspectingQuestion.sourceUrl}
+                      href={sanitizeHttpUrl(inspectingQuestion.sourceUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"

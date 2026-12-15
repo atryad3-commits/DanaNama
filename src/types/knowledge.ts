@@ -28,6 +28,7 @@ export enum QuizSelectionMode {
   Random = 'random',
   UnseenFirst = 'unseen-first',
   ReviewMistakes = 'review-mistakes',
+  SmartReview = 'smart-review',
 }
 
 export enum CurationMethod {
@@ -93,6 +94,7 @@ export interface UserKnowledgeMeta {
   bestStreak: number;
   totalAnswered: number;
   totalCorrect: number;
+  dailyGoal: number;
   autoCurateEnabled: boolean;
   autoCurateIntervalHours: number;
   lastAutoCurateAt: string | null;

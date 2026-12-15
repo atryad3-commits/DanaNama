@@ -854,6 +854,148 @@ async function startServer() {
     }
   });
 
+  app.post('/api/questions/analyze', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const mode = body.mode === 'fact-check' ? 'fact-check' : 'explain';
+      const questionText =
+        typeof body.questionText === 'string' ? body.questionText.trim().slice(0, 2000) : '';
+      const options = Array.isArray(body.options)
+        ? body.options.map((o: unknown) => String(o).trim().slice(0, 400))
+        : [];
+      const correctIndex =
+        typeof body.correctIndex === 'number' &&
+        Number.isInteger(body.correctIndex) &&
+        body.correctIndex >= 0 &&
+        body.correctIndex <= 3
+          ? body.correctIndex
+          : 0;
+      const explanation =
+        typeof body.explanation === 'string' ? body.explanation.trim().slice(0, 2000) : '';
+
+      if (questionText.length < 5 || options.length !== 4) {
+        res.status(400).json({error: 'متن سوال و چهار گزینه برای بررسی الزامی است.'});
+        return;
+      }
+
+      const ai = getAiClient();
+
+      if (mode === 'fact-check') {
+        const prompt = `سوال زیر و پاسخ علامت‌گذاری‌شده را با جستجوی وب راستی‌آزمایی کن:
+سوال: ${questionText}
+گزینه‌ها:
+0: ${options[0]}
+1: ${options[1]}
+2: ${options[2]}
+3: ${options[3]}
+گزینه فعلی علامت‌گذاری‌شده به‌عنوان صحیح: اندیس ${correctIndex} («${options[correctIndex]}»)
+
+فقط یک JSON معتبر با این ساختار برگردان:
+{
+  "isCurrentCorrect": true,
+  "suggestedCorrectIndex": 0,
+  "verdictSummary": "نتیجه راستی‌آزمایی در ۲ جمله دقیق به فارسی",
+  "suggestedExplanation": "توضیح دانشنامه‌ای اصلاح‌شده و مستند به فارسی",
+  "sourceName": "نام منبع معتبر",
+  "sourceUrl": "آدرس اینترنتی منبع"
+}`;
+
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction:
+              'تو ویراستار علمی دانشنامه هستی. حقیقت را فقط با استناد به جستجوی وب بررسی کن و JSON معتبر برگردان.',
+            tools: [{googleSearch: {}}],
+            thinkingConfig: {thinkingLevel: ThinkingLevel.LOW},
+          },
+        });
+
+        const parsed = extractJsonObject(response.text?.trim() || '{}');
+        const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const groundingSources = rawChunks
+          .map((c) => ({title: c.web?.title?.trim() || '', uri: c.web?.uri?.trim() || ''}))
+          .filter((s) => s.uri.startsWith('http'));
+
+        const rawSuggested = Number(parsed.suggestedCorrectIndex);
+        const suggestedCorrectIndex =
+          Number.isInteger(rawSuggested) && rawSuggested >= 0 && rawSuggested <= 3
+            ? rawSuggested
+            : correctIndex;
+
+        res.json({
+          mode: 'fact-check',
+          isCurrentCorrect:
+            typeof parsed.isCurrentCorrect === 'boolean'
+              ? parsed.isCurrentCorrect
+              : suggestedCorrectIndex === correctIndex,
+          suggestedCorrectIndex,
+          verdictSummary:
+            typeof parsed.verdictSummary === 'string' && parsed.verdictSummary.trim()
+              ? parsed.verdictSummary.trim()
+              : 'بررسی با جستجوی وب انجام شد.',
+          suggestedExplanation:
+            typeof parsed.suggestedExplanation === 'string' && parsed.suggestedExplanation.trim()
+              ? parsed.suggestedExplanation.trim()
+              : explanation,
+          sourceName:
+            typeof parsed.sourceName === 'string' && parsed.sourceName.trim()
+              ? parsed.sourceName.trim()
+              : groundingSources[0]?.title || 'نتایج جستجوی وب',
+          sourceUrl:
+            typeof parsed.sourceUrl === 'string' && parsed.sourceUrl.startsWith('http')
+              ? parsed.sourceUrl.trim()
+              : groundingSources[0]?.uri || undefined,
+          groundingSources: groundingSources.slice(0, 5),
+        });
+        return;
+      }
+
+      // mode === 'explain' — fast scholarly deep-dive using gemini-3.5-flash-lite
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: `برای پرسش زیر یک یادداشت دانشنامه‌ای عمیق‌تر و نکته‌ای برای به خاطر سپردن به فارسی معیار بنویس:
+سوال: ${questionText}
+پاسخ صحیح: ${options[correctIndex]}
+توضیح فعلی: ${explanation || 'ندارد'}`,
+        config: {
+          systemInstruction:
+            'تو مولف دانشنامه فارسی هستی. دقیق، مستند، خلاصه (حداکثر ۴ جمله) و آموزشی پاسخ بده.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              deepNote: {type: Type.STRING},
+              memoryTip: {type: Type.STRING},
+            },
+            required: ['deepNote', 'memoryTip'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+        deepNote?: string;
+        memoryTip?: string;
+      };
+      res.json({
+        mode: 'explain',
+        deepNote: parsed.deepNote || explanation,
+        memoryTip: parsed.memoryTip || '',
+      });
+    } catch (error) {
+      if (isQuotaExhaustedError(error)) {
+        res.status(429).json({
+          error:
+            'سهمیه موقت مدل هوش مصنوعی برای بررسی یا توضیح تکمیلی تکمیل شده است؛ چند لحظه بعد دوباره امتحان کنید.',
+        });
+        return;
+      }
+      const message =
+        error instanceof Error ? error.message : 'خطا در تحلیل یا راستی‌آزمایی سوال.';
+      res.status(500).json({error: message});
+    }
+  });
+
   if (!IS_PROD) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({

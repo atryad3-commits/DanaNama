@@ -7,11 +7,17 @@ import {
   ChevronUp,
   ExternalLink,
   History,
+  Loader2,
   Pencil,
   RotateCcw,
+  Search,
   Shuffle,
+  Sparkles,
+  Target,
   XCircle,
 } from 'lucide-react';
+import {motion} from 'motion/react';
+import {useOnlineStatus} from '../hooks/usePWAInstall';
 import {
   AnswerRecord,
   DifficultyLevel,
@@ -20,7 +26,12 @@ import {
   QuizSelectionMode,
   UserKnowledgeMeta,
 } from '../types/knowledge';
-import {formatPersianDate, formatPersianNumber} from '../utils/importExport';
+import {computeKnowledgeAnalytics} from '../utils/analytics';
+import {
+  formatPersianDate,
+  formatPersianNumber,
+  sanitizeHttpUrl,
+} from '../utils/importExport';
 import {QuestionEditorModal} from './QuestionEditorModal';
 
 interface QuizStageProps {
@@ -34,10 +45,12 @@ interface QuizStageProps {
   onChangeCategory: (category: QuestionCategory | 'ALL') => void;
   onChangeDifficulty: (difficulty: DifficultyLevel | 'ALL') => void;
   onChangeMode: (mode: QuizSelectionMode) => void;
+  onUpdateDailyGoal: (dailyGoal: number) => Promise<void>;
   onSelectAnswer: (questionId: string, optionIndex: number) => Promise<AnswerRecord>;
   onCorrectQuestion: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
   onNextQuestion: () => void;
   onNavigateCurator: () => void;
+  onOpenCommandPalette: () => void;
 }
 
 const OPTION_LABELS = ['۱', '۲', '۳', '۴'];
@@ -64,16 +77,26 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   onChangeCategory,
   onChangeDifficulty,
   onChangeMode,
+  onUpdateDailyGoal,
   onSelectAnswer,
   onCorrectQuestion,
   onNextQuestion,
   onNavigateCurator,
+  onOpenCommandPalette,
 }) => {
+  const isOnline = useOnlineStatus();
   const [selectedOriginalIndex, setSelectedOriginalIndex] = useState<number | null>(null);
   const [latestResult, setLatestResult] = useState<AnswerRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(true);
   const [isEditingQuestion, setIsEditingQuestion] = useState(false);
+
+  const [isLoadingDeepDive, setIsLoadingDeepDive] = useState(false);
+  const [deepDiveNote, setDeepDiveNote] = useState<{
+    deepNote: string;
+    memoryTip: string;
+  } | null>(null);
+  const [deepDiveError, setDeepDiveError] = useState<string | null>(null);
 
   // Shuffle option display order freshly each time a question is presented
   const presentationKey = currentQuestion
@@ -89,6 +112,9 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     setSelectedOriginalIndex(null);
     setLatestResult(null);
     setIsSubmitting(false);
+    setDeepDiveNote(null);
+    setDeepDiveError(null);
+    setIsLoadingDeepDive(false);
   }, [presentationKey]);
 
   const handleOptionClick = async (originalIndex: number) => {
@@ -103,10 +129,50 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     }
   };
 
+  const handleRequestDeepDive = async () => {
+    if (!currentQuestion || isLoadingDeepDive) return;
+    if (!isOnline) {
+      setDeepDiveError('برای دریافت توضیح عمیق‌تر باید به اینترنت متصل باشید.');
+      return;
+    }
+    setIsLoadingDeepDive(true);
+    setDeepDiveError(null);
+    try {
+      const res = await fetch('/api/questions/analyze', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          mode: 'explain',
+          questionText: currentQuestion.questionText,
+          options: currentQuestion.options,
+          correctIndex: currentQuestion.correctIndex,
+          explanation: currentQuestion.explanation,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'خطا در دریافت توضیح تکمیلی.');
+      }
+      setDeepDiveNote({
+        deepNote: data.deepNote || '',
+        memoryTip: data.memoryTip || '',
+      });
+    } catch (err) {
+      setDeepDiveError(
+        err instanceof Error ? err.message : 'خطا در ارتباط با سرویس توضیح تکمیلی.'
+      );
+    } finally {
+      setIsLoadingDeepDive(false);
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         isEditingQuestion ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
@@ -128,6 +194,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const analytics = useMemo(
+    () => computeKnowledgeAnalytics(questions, meta),
+    [questions, meta]
+  );
+
   const accuracy =
     meta.totalAnswered > 0 ? Math.round((meta.totalCorrect / meta.totalAnswered) * 100) : 0;
 
@@ -139,12 +210,14 @@ export const QuizStage: React.FC<QuizStageProps> = ({
       : currentQuestion.answerHistory
     : [];
 
+  const safeSourceUrl = currentQuestion ? sanitizeHttpUrl(currentQuestion.sourceUrl) : undefined;
+
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-8">
       {/* Workspace Filter & Selection Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#E5E0D5]">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 p-1 bg-[#F3EFE7] rounded-lg border border-[#E5E0D5]">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F3EFE7] rounded-lg border border-[#E5E0D5]">
             <button
               type="button"
               onClick={() => onChangeMode(QuizSelectionMode.Random)}
@@ -168,6 +241,18 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
               <span>جدیدها در اولویت</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMode(QuizSelectionMode.SmartReview)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectionMode === QuizSelectionMode.SmartReview
+                  ? 'bg-white text-[#1C1917] shadow-sm'
+                  : 'text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>مرور هوشمند</span>
             </button>
             <button
               type="button"
@@ -267,7 +352,13 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               </div>
             </div>
           ) : (
-            <article className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8">
+            <motion.article
+              key={presentationKey}
+              initial={{opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              transition={{duration: 0.16}}
+              className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8"
+            >
               {/* Unboxed Metadata Header + Correction Trigger */}
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#57534E] pb-5 border-b border-[#E5E0D5]">
                 <div className="flex flex-wrap items-center gap-2">
@@ -362,7 +453,12 @@ export const QuizStage: React.FC<QuizStageProps> = ({
 
               {/* Immediate Result & Encyclopedic Explanation */}
               {latestResult && (
-                <div className="mt-7 pt-6 border-t border-[#E5E0D5]">
+                <motion.div
+                  initial={{opacity: 0, y: 4}}
+                  animate={{opacity: 1, y: 0}}
+                  transition={{duration: 0.14}}
+                  className="mt-7 pt-6 border-t border-[#E5E0D5]"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       {selectedOriginalIndex === currentQuestion.correctIndex ? (
@@ -383,7 +479,20 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestDeepDive()}
+                        disabled={isLoadingDeepDive}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#1E3A8A] bg-[#FBF9F5] border border-[#E5E0D5] rounded-lg hover:bg-[#F3EFE7] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {isLoadingDeepDive ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>توضیح عمیق‌تر</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setIsEditingQuestion(true)}
@@ -407,6 +516,25 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     {currentQuestion.explanation}
                   </p>
 
+                  {deepDiveError && (
+                    <div className="mt-3 rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                      {deepDiveError}
+                    </div>
+                  )}
+
+                  {deepDiveNote && (
+                    <div className="mt-4 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-4 space-y-2 text-xs leading-[1.8] text-[#1C1917]">
+                      <p className="font-semibold text-[#1E3A8A]">یادداشت دانشنامه‌ای تکمیلی:</p>
+                      <p className="text-[#292524]">{deepDiveNote.deepNote}</p>
+                      {deepDiveNote.memoryTip && (
+                        <p className="pt-2 border-t border-[#E5E0D5] text-[#44403C]">
+                          <strong className="text-[#15803D]">نکته به خاطر سپردن:</strong>{' '}
+                          {deepDiveNote.memoryTip}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
                     <span>منبع ثبت‌شده: {currentQuestion.sourceName}</span>
                     {currentQuestion.curatedBy && (
@@ -415,11 +543,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                         <span>گردآوری: {currentQuestion.curatedBy}</span>
                       </>
                     )}
-                    {currentQuestion.sourceUrl && (
+                    {safeSourceUrl && (
                       <>
                         <span aria-hidden="true">·</span>
                         <a
-                          href={currentQuestion.sourceUrl}
+                          href={safeSourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"
@@ -430,7 +558,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                       </>
                     )}
                   </div>
-                </div>
+                </motion.div>
               )}
 
               {/* Per-Question Exposure & Previous Answers History */}
@@ -508,7 +636,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                   </div>
                 )}
               </div>
-            </article>
+            </motion.article>
           )}
         </section>
 
@@ -548,7 +676,43 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               </div>
             </dl>
 
-            <div className="mt-6 pt-4 border-t border-[#E5E0D5] space-y-2 text-xs text-[#57534E]">
+            {/* Daily Goal Progress */}
+            <div className="mt-5 pt-4 border-t border-[#E5E0D5] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#1C1917]">
+                  <Target className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                  <span>هدف روزانه</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums font-semibold text-[#1C1917]">
+                    {formatPersianNumber(analytics.todayAnswered)} /{' '}
+                    {formatPersianNumber(analytics.dailyGoal)}
+                  </span>
+                  <select
+                    aria-label="تنظیم هدف روزانه"
+                    value={analytics.dailyGoal}
+                    onChange={(e) => void onUpdateDailyGoal(Number(e.target.value))}
+                    className="h-6 rounded border border-[#E5E0D5] bg-[#FBF9F5] px-1.5 text-[11px] text-[#44403C] cursor-pointer"
+                  >
+                    <option value={5}>۵</option>
+                    <option value={10}>۱۰</option>
+                    <option value={15}>۱۵</option>
+                    <option value={25}>۲۵</option>
+                    <option value={40}>۴۰</option>
+                  </select>
+                </div>
+              </div>
+              <div className="h-2 w-full rounded-md bg-[#F3EFE7] overflow-hidden">
+                <div
+                  className={`h-full rounded-md transition-all duration-200 ${
+                    analytics.dailyGoalPercent >= 100 ? 'bg-[#15803D]' : 'bg-[#1E3A8A]'
+                  }`}
+                  style={{width: `${analytics.dailyGoalPercent}%`}}
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-[#E5E0D5] space-y-2 text-xs text-[#57534E]">
               <div className="flex items-center justify-between">
                 <span>کل سوالات موجود در دیتابیس</span>
                 <span className="font-semibold text-[#1C1917] tabular-nums">
@@ -564,13 +728,28 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#E5E0D5] bg-[#F3EFE7]/70 p-5 text-xs leading-relaxed text-[#57534E]">
-            <p className="font-semibold text-[#1C1917]">میانبرهای صفحه کلید</p>
-            <p className="mt-1.5">
-              کلیدهای <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">1</span> تا{' '}
-              <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">4</span> برای انتخاب گزینه و{' '}
-              <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">Enter</span> برای رفتن به سوال تصادفی بعدی.
-            </p>
+          <div className="rounded-xl border border-[#E5E0D5] bg-[#F3EFE7]/70 p-5 text-xs leading-relaxed text-[#57534E] space-y-3">
+            <div>
+              <p className="font-semibold text-[#1C1917]">میانبرهای صفحه کلید</p>
+              <p className="mt-1.5">
+                کلیدهای <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">1</span> تا{' '}
+                <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">4</span> برای انتخاب گزینه و{' '}
+                <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E5E0D5]">Enter</span> برای رفتن به سوال بعدی.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="w-full flex items-center justify-between gap-2 rounded-lg border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-medium text-[#1C1917] hover:bg-[#FBF9F5] transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Search className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <span>جستجوی سریع سوال یا موضوع</span>
+              </span>
+              <span className="font-mono text-[11px] text-[#78716C]" dir="ltr">
+                Ctrl+K
+              </span>
+            </button>
           </div>
         </aside>
       </div>

@@ -23,6 +23,7 @@ import {
   formatPersianDate,
   formatPersianNumber,
   parseImportedQuestionsText,
+  sanitizeHttpUrl,
 } from '../utils/importExport';
 
 interface CuratorHubProps {
@@ -162,7 +163,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           correctIndex: mCorrectIndex,
           explanation: mExplanation.trim() || 'ثبت‌شده توسط کاربر در بانک شخصی.',
           sourceName: mSourceName.trim() || 'یادداشت شخصی کاربر',
-          sourceUrl: mSourceUrl.trim() || undefined,
+          sourceUrl: sanitizeHttpUrl(mSourceUrl),
           curatedBy: 'ثبت دستی کاربر',
           origin: QuestionOrigin.Manual,
         },
@@ -461,18 +462,22 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 <div className="text-xs text-[#57534E]">
                   <p className="font-semibold text-[#1C1917] mb-1.5">منابع بررسی‌شده:</p>
                   <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                    {curateResult.groundingSources.map((src, i) => (
-                      <a
-                        key={i}
-                        href={src.uri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"
-                      >
-                        <span>{src.title || src.uri}</span>
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </a>
-                    ))}
+                    {curateResult.groundingSources.map((src, i) => {
+                      const safeHref = sanitizeHttpUrl(src.uri);
+                      if (!safeHref) return null;
+                      return (
+                        <a
+                          key={i}
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"
+                        >
+                          <span>{src.title || safeHref}</span>
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
               )}

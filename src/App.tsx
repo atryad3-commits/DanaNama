@@ -1,7 +1,9 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Loader2, X} from 'lucide-react';
+import {MotionConfig} from 'motion/react';
 import {BackupSettingsView} from './components/BackupSettingsView';
 import {CatalogView} from './components/CatalogView';
+import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControls';
 import {QuizStage} from './components/QuizStage';
@@ -45,9 +47,21 @@ export default function App() {
   const [currentQuestionId, setCurrentQuestionId] = useState<string | null>(null);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [autoCurateBanner, setAutoCurateBanner] = useState<string | null>(null);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   const autoCurateAttemptedRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, []);
 
   const scheduleAutoNetworkSync = useCallback((enabled: boolean) => {
     if (!enabled || typeof navigator === 'undefined' || !navigator.onLine) return;
@@ -297,6 +311,12 @@ export default function App() {
     );
   };
 
+  const handleUpdateDailyGoal = async (dailyGoal: number) => {
+    const safeGoal = Math.min(200, Math.max(1, Math.trunc(dailyGoal)));
+    const updatedMeta = await indexedDbRepository.updateMeta({dailyGoal: safeGoal});
+    setMeta(updatedMeta);
+  };
+
   const handleStartFilteredQuiz = async (
     category: QuestionCategory | 'ALL',
     difficulty: DifficultyLevel | 'ALL'
@@ -415,7 +435,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-[#E5E0D5] bg-[#FBF9F5]/95 backdrop-blur-sm">
         <div className="mx-auto max-w-[1200px] px-6 h-16 flex items-center justify-between gap-8">
@@ -512,16 +533,19 @@ export default function App() {
             onChangeCategory={handleChangeCategory}
             onChangeDifficulty={handleChangeDifficulty}
             onChangeMode={handleChangeMode}
+            onUpdateDailyGoal={handleUpdateDailyGoal}
             onSelectAnswer={handleSelectAnswer}
             onCorrectQuestion={handleCorrectQuestion}
             onNextQuestion={handleNextQuestion}
             onNavigateCurator={() => setActiveView('curate')}
+            onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           />
         )}
 
         {activeView === 'catalog' && (
           <CatalogView
             questions={questions}
+            meta={meta}
             onStartFilteredQuiz={handleStartFilteredQuiz}
             onPracticeSingleQuestion={handlePracticeSingleQuestion}
             onCorrectQuestion={handleCorrectQuestion}
@@ -560,7 +584,18 @@ export default function App() {
         </div>
       </footer>
 
+      {isCommandPaletteOpen && (
+        <CommandPaletteModal
+          questions={questions}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          onNavigateView={(view) => setActiveView(view)}
+          onStartFilteredQuiz={handleStartFilteredQuiz}
+          onPracticeQuestion={handlePracticeSingleQuestion}
+        />
+      )}
+
       <OfflineIndicator />
     </div>
+    </MotionConfig>
   );
 }

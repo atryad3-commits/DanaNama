@@ -12,6 +12,7 @@ import {
   QuizSelectionMode,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {sanitizeHttpUrl} from '../utils/importExport';
 
 const DB_NAME = 'dananama_knowledge_db';
 const DB_VERSION = 2;
@@ -47,6 +48,7 @@ export const DEFAULT_META: UserKnowledgeMeta = {
   bestStreak: 0,
   totalAnswered: 0,
   totalCorrect: 0,
+  dailyGoal: 10,
   autoCurateEnabled: false,
   autoCurateIntervalHours: 24,
   lastAutoCurateAt: null,
@@ -135,10 +137,16 @@ function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
     changed = true;
   }
 
+  const cleanSourceUrl = sanitizeHttpUrl(raw.sourceUrl);
+  if (raw.sourceUrl !== cleanSourceUrl) {
+    changed = true;
+  }
+
   return {
     record: {
       ...raw,
       hash: raw.hash || normalizeQuestionHash(raw.questionText),
+      sourceUrl: cleanSourceUrl,
       updatedAt,
       revision,
       originDeviceId,
@@ -239,6 +247,10 @@ export async function initializeDatabase(): Promise<{
     ...rawMeta,
     id: 'primary',
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    dailyGoal:
+      typeof rawMeta?.dailyGoal === 'number' && rawMeta.dailyGoal >= 1
+        ? Math.min(200, Math.trunc(rawMeta.dailyGoal))
+        : DEFAULT_META.dailyGoal,
     deviceId: rawMeta?.deviceId && rawMeta.deviceId !== 'local-node' ? rawMeta.deviceId : deviceId,
     networkSyncUrl: rawMeta?.networkSyncUrl ?? '',
     autoNetworkSync: rawMeta?.autoNetworkSync ?? false,
@@ -485,7 +497,7 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
       correctIndex: finalPlacement.correctIndex,
       explanation: (input.explanation || 'توضیح تکمیلی ثبت نشده است.').trim(),
       sourceName: (input.sourceName || 'منبع کاربر').trim(),
-      sourceUrl: input.sourceUrl?.trim() || undefined,
+      sourceUrl: sanitizeHttpUrl(input.sourceUrl),
       curatedBy: input.curatedBy?.trim() || undefined,
       difficulty: Object.values(DifficultyLevel).includes(input.difficulty)
         ? input.difficulty
@@ -579,7 +591,7 @@ export async function correctQuestionRecord(
     ],
     explanation: updated.explanation.trim(),
     sourceName: updated.sourceName.trim(),
-    sourceUrl: updated.sourceUrl?.trim() || undefined,
+    sourceUrl: sanitizeHttpUrl(updated.sourceUrl),
     hash: normalizeQuestionHash(updated.questionText),
     answerHistory: nextHistory,
     updatedAt: now,
@@ -701,6 +713,29 @@ export function selectNextQuestion(
       question: pool[idx],
       fallbackReason: 'با این فیلترها سوالِ دارای پاسخ نادرست اخیر یافت نشد؛ یک سوال تصادفی نمایش داده شد.',
     };
+  }
+
+  if (options.mode === QuizSelectionMode.SmartReview) {
+    const nowMs = Date.now();
+    const scored = pool.map((q) => {
+      const history = q.answerHistory || [];
+      const lastAns = history[0];
+      const totalAns = history.length;
+      const correctAns = history.filter((a) => a.isCorrect).length;
+      const errorRate = totalAns > 0 ? 1 - correctAns / totalAns : 0.45;
+      const daysSinceShown = q.lastShownAt
+        ? Math.max(0, (nowMs - Date.parse(q.lastShownAt)) / (1000 * 60 * 60 * 24))
+        : 14;
+      let priority = errorRate * 55 + Math.min(30, daysSinceShown * 3.5);
+      if (q.shownCount === 0) priority += 25;
+      if (lastAns && !lastAns.isCorrect) priority += 35;
+      if (lastAns && lastAns.isCorrect && daysSinceShown < 0.25) priority -= 25;
+      return {q, priority};
+    });
+    scored.sort((a, b) => b.priority - a.priority);
+    const topBandSize = Math.min(scored.length, Math.max(2, Math.ceil(scored.length * 0.25)));
+    const pickIdx = Math.floor(Math.random() * topBandSize);
+    return {question: scored[pickIdx].q};
   }
 
   if (options.mode === QuizSelectionMode.UnseenFirst) {

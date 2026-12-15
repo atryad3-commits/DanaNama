@@ -7,6 +7,21 @@ import {
   QuestionOrigin,
 } from '../types/knowledge';
 
+export function sanitizeHttpUrl(rawUrl: string | null | undefined): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function formatPersianDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   try {
@@ -40,7 +55,9 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
 }
 
 function escapeCsvCell(value: string): string {
-  const cleaned = value.replace(/"/g, '""');
+  // Neutralize spreadsheet formula triggers (=, +, -, @, tab, CR) on text cells
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const cleaned = safe.replace(/"/g, '""');
   return `"${cleaned}"`;
 }
 
@@ -71,7 +88,7 @@ export function questionsToCsv(questions: KnowledgeQuestion[]): string {
     String(q.correctIndex + 1),
     escapeCsvCell(q.explanation),
     escapeCsvCell(q.sourceName),
-    escapeCsvCell(q.sourceUrl || ''),
+    escapeCsvCell(sanitizeHttpUrl(q.sourceUrl) || ''),
     escapeCsvCell(q.difficulty),
     String(q.shownCount),
     String(q.answerHistory.length),
@@ -175,7 +192,8 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
         correctIndex: cIdx,
         explanation: String(obj.explanation || 'از طریق ورود فایل اضافه شده است.'),
         sourceName: String(obj.sourceName || obj.source || 'فایل واردشده'),
-        sourceUrl: typeof obj.sourceUrl === 'string' ? obj.sourceUrl : undefined,
+        sourceUrl:
+          typeof obj.sourceUrl === 'string' ? sanitizeHttpUrl(obj.sourceUrl) : undefined,
         difficulty,
         origin: QuestionOrigin.Import,
       });
@@ -240,7 +258,7 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       correctIndex,
       explanation: getCol(['explanation', 'توضیح'], 7).trim() || 'از فایل CSV وارد شده است.',
       sourceName: getCol(['sourcename', 'source', 'منبع'], 8).trim() || 'فایل CSV کاربر',
-      sourceUrl: getCol(['sourceurl', 'url'], 9).trim() || undefined,
+      sourceUrl: sanitizeHttpUrl(getCol(['sourceurl', 'url'], 9)),
       difficulty,
       origin: QuestionOrigin.Import,
     });
