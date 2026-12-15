@@ -3,9 +3,11 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  Check,
   CheckCircle2,
   ExternalLink,
   History,
+  Layers,
   Loader2,
   Moon,
   Pencil,
@@ -18,6 +20,7 @@ import {
   Target,
   Volume2,
   VolumeX,
+  X,
   XCircle,
 } from 'lucide-react';
 import {motion} from 'motion/react';
@@ -37,6 +40,7 @@ import {
   formatPersianNumber,
   sanitizeHttpUrl,
 } from '../utils/importExport';
+import {cryptoShuffle} from '../utils/random';
 import {
   getSavedSoundPreference,
   playCorrectSound,
@@ -49,14 +53,20 @@ interface QuizStageProps {
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
   currentQuestion: KnowledgeQuestion | null;
-  selectedCategory: QuestionCategory | 'ALL';
+  presentationNonce: number;
+  selectedCategories: QuestionCategory[];
   selectedDifficulty: DifficultyLevel | 'ALL';
   selectionMode: QuizSelectionMode;
   fallbackNotice: string | null;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
-  onChangeCategory: (category: QuestionCategory | 'ALL') => void;
+  onChangeCategories: (categories: QuestionCategory[]) => void;
   onChangeDifficulty: (difficulty: DifficultyLevel | 'ALL') => void;
+  onApplySelection: (
+    categories: QuestionCategory[],
+    difficulty: DifficultyLevel | 'ALL',
+    forceRandom?: boolean
+  ) => void;
   onChangeMode: (mode: QuizSelectionMode) => void;
   onUpdateDailyGoal: (dailyGoal: number) => Promise<void>;
   onSelectAnswer: (questionId: string, optionIndex: number) => Promise<AnswerRecord>;
@@ -70,29 +80,20 @@ type UtilityTab = 'stats' | 'history' | 'settings';
 
 const OPTION_LABELS = ['۱', '۲', '۳', '۴'];
 
-function makeRandomPermutation(): number[] {
-  const arr = [0, 1, 2, 3];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i];
-    arr[i] = arr[j];
-    arr[j] = tmp;
-  }
-  return arr;
-}
-
 export const QuizStage: React.FC<QuizStageProps> = ({
   questions,
   meta,
   currentQuestion,
-  selectedCategory,
+  presentationNonce,
+  selectedCategories,
   selectedDifficulty,
   selectionMode,
   fallbackNotice,
   theme,
   onChangeTheme,
-  onChangeCategory,
+  onChangeCategories,
   onChangeDifficulty,
+  onApplySelection,
   onChangeMode,
   onUpdateDailyGoal,
   onSelectAnswer,
@@ -108,6 +109,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   const [isEditingQuestion, setIsEditingQuestion] = useState(false);
   const [activeUtilityTab, setActiveUtilityTab] = useState<UtilityTab>('stats');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getSavedSoundPreference());
+  const [isCategoryPickerOpen, setIsCategoryPickerOpen] = useState(false);
+  const [draftCategories, setDraftCategories] = useState<QuestionCategory[]>(selectedCategories);
+  const [draftDifficulty, setDraftDifficulty] = useState<DifficultyLevel | 'ALL'>(
+    selectedDifficulty
+  );
 
   const [isLoadingDeepDive, setIsLoadingDeepDive] = useState(false);
   const [deepDiveNote, setDeepDiveNote] = useState<{
@@ -118,14 +124,22 @@ export const QuizStage: React.FC<QuizStageProps> = ({
 
   const utilityDeckRef = useRef<HTMLElement | null>(null);
 
-  // Shuffle option display order freshly each time a question is presented
+  useEffect(() => {
+    setDraftCategories(selectedCategories);
+  }, [selectedCategories]);
+
+  useEffect(() => {
+    setDraftDifficulty(selectedDifficulty);
+  }, [selectedDifficulty]);
+
+  // Cryptographically shuffle option display order on every single presentation
   const presentationKey = currentQuestion
-    ? `${currentQuestion.id}:${currentQuestion.shownCount}`
+    ? `${currentQuestion.id}:${presentationNonce}`
     : 'none';
 
   const optionPermutation = useMemo(() => {
     void presentationKey;
-    return makeRandomPermutation();
+    return cryptoShuffle([0, 1, 2, 3]);
   }, [presentationKey]);
 
   useEffect(() => {
@@ -262,6 +276,46 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     return <Sun className="w-3.5 h-3.5" aria-hidden="true" />;
   };
 
+  const allCategories = useMemo(() => Object.values(QuestionCategory), []);
+
+  const categoryCountMap = useMemo(() => {
+    const map = new Map<QuestionCategory, number>();
+    for (const c of allCategories) map.set(c, 0);
+    for (const q of questions) {
+      map.set(q.category, (map.get(q.category) ?? 0) + 1);
+    }
+    return map;
+  }, [questions, allCategories]);
+
+  const draftMatchingCount = useMemo(() => {
+    const catSet = draftCategories.length > 0 ? new Set(draftCategories) : null;
+    return questions.filter(
+      (q) =>
+        (!catSet || catSet.has(q.category)) &&
+        (draftDifficulty === 'ALL' || q.difficulty === draftDifficulty)
+    ).length;
+  }, [questions, draftCategories, draftDifficulty]);
+
+  const toggleDraftCategory = (cat: QuestionCategory) => {
+    setDraftCategories((prev) =>
+      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
+    );
+  };
+
+  const toggleActiveCategoryImmediate = (cat: QuestionCategory) => {
+    const next = selectedCategories.includes(cat)
+      ? selectedCategories.filter((item) => item !== cat)
+      : [...selectedCategories, cat];
+    onChangeCategories(next);
+  };
+
+  const activeCategoryLabel =
+    selectedCategories.length === 0
+      ? 'همه دسته‌ها'
+      : selectedCategories.length <= 2
+        ? selectedCategories.join('، ')
+        : `${selectedCategories.slice(0, 2).join('، ')} (+${formatPersianNumber(selectedCategories.length - 2)} مورد دیگر)`;
+
   return (
     <div className="w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6">
       {/* Quiet, Distraction-Free Top Utility Strip */}
@@ -280,23 +334,45 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               {formatPersianNumber(analytics.todayAnswered)} / {formatPersianNumber(analytics.dailyGoal)}
             </strong>
           </span>
-          {(selectedCategory !== 'ALL' || selectedDifficulty !== 'ALL') && (
-            <>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => openUtilityTab('settings')}
-                className="text-[var(--accent-ink)] hover:underline cursor-pointer"
-              >
-                فیلتر:{' '}
-                {selectedCategory !== 'ALL' ? selectedCategory : 'همه دسته‌ها'}
-                {selectedDifficulty !== 'ALL' ? ` (${selectedDifficulty})` : ''}
-              </button>
-            </>
-          )}
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => {
+              setDraftCategories(selectedCategories);
+              setDraftDifficulty(selectedDifficulty);
+              setIsCategoryPickerOpen((prev) => !prev);
+            }}
+            className="text-[var(--accent-ink)] hover:underline cursor-pointer"
+          >
+            محدوده: {activeCategoryLabel}
+            {selectedDifficulty !== 'ALL' ? ` (سطح ${selectedDifficulty})` : ''}
+          </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDraftCategories(selectedCategories);
+              setDraftDifficulty(selectedDifficulty);
+              setIsCategoryPickerOpen((prev) => !prev);
+            }}
+            aria-expanded={isCategoryPickerOpen}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isCategoryPickerOpen || selectedCategories.length > 0
+                ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              انتخاب دسته‌ها
+              {selectedCategories.length > 0
+                ? ` (${formatPersianNumber(selectedCategories.length)})`
+                : ''}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={handleToggleSound}
@@ -318,7 +394,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>فیلترها</span>
+            <span>تنظیمات</span>
           </button>
 
           <button
@@ -327,10 +403,129 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>سوال دیگر</span>
+            <span>سوال تصادفی دیگر</span>
           </button>
         </div>
       </div>
+
+      {/* Multi-Category Quiz Launcher Panel */}
+      {isCategoryPickerOpen && (
+        <section
+          aria-label="انتخاب یک یا چند دسته‌بندی برای شروع آزمون"
+          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-[var(--card-shadow)] space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+            <div>
+              <h2 className="font-serif text-base font-bold text-[var(--text-primary)]">
+                شروع سوالات از یک یا چند دسته‌بندی دلخواه
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                یک یا چند موضوع را انتخاب کنید تا سوالات و ترتیب گزینه‌ها به‌صورت کاملاً تصادفی نمایش داده شوند.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDraftCategories([])}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                  draftCategories.length === 0
+                    ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                همه {formatPersianNumber(allCategories.length)} دسته‌بندی
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCategoryPickerOpen(false)}
+                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+                aria-label="بستن انتخابگر دسته‌بندی‌ها"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            {allCategories.map((cat) => {
+              const isChecked = draftCategories.includes(cat);
+              const count = categoryCountMap.get(cat) ?? 0;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isChecked}
+                  onClick={() => toggleDraftCategory(cat)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-right text-xs transition-colors cursor-pointer ${
+                    isChecked
+                      ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--accent-ink)]/50 hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        isChecked
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                      }`}
+                    >
+                      {isChecked && <Check className="w-3 h-3" aria-hidden="true" />}
+                    </span>
+                    <span className="truncate">{cat}</span>
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                    {formatPersianNumber(count)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">سطح سختی:</span>
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)]">
+                {(['ALL', ...Object.values(DifficultyLevel)] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setDraftDifficulty(lvl)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      draftDifficulty === lvl
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {lvl === 'ALL' ? 'همه سطوح' : lvl}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-[var(--text-muted)] tabular-nums mr-1">
+                ({formatPersianNumber(draftMatchingCount)} سوال آماده)
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={draftMatchingCount === 0}
+              onClick={() => {
+                onApplySelection(draftCategories, draftDifficulty, true);
+                setIsCategoryPickerOpen(false);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {draftCategories.length === 0
+                  ? 'شروع تصادفی از همه دسته‌ها'
+                  : `شروع تصادفی (${formatPersianNumber(draftCategories.length)} دسته)`}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {fallbackNotice && (
         <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
@@ -346,15 +541,12 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               با فیلترهای فعلی سوالی یافت نشد
             </h2>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
-              فیلتر دسته‌بندی یا سطح سختی را تغییر دهید یا از بخش ارتقای بانک، سوالات جدید اضافه کنید.
+              ترکیب دسته‌بندی یا سطح سختی را تغییر دهید یا از بخش ارتقای بانک، سوالات جدید اضافه کنید.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  onChangeCategory('ALL');
-                  onChangeDifficulty('ALL');
-                }}
+                onClick={() => onApplySelection([], 'ALL', true)}
                 className="px-4 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors cursor-pointer"
               >
                 نمایش همه سوالات
@@ -887,33 +1079,62 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="quiz-cat-filter"
-                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
+                  فیلتر دسته‌بندی‌ها (انتخاب یک یا چند دسته‌بندی)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onChangeCategories([])}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                    selectedCategories.length === 0
+                      ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
                 >
-                  فیلتر دسته‌بندی سوال
-                </label>
-                <select
-                  id="quiz-cat-filter"
-                  value={selectedCategory}
-                  onChange={(e) => onChangeCategory(e.target.value as QuestionCategory | 'ALL')}
-                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
-                >
-                  <option value="ALL">همه دسته‌بندی‌ها ({formatPersianNumber(questions.length)})</option>
-                  {Object.values(QuestionCategory).map((cat) => {
-                    const count = questions.filter((q) => q.category === cat).length;
-                    return (
-                      <option key={cat} value={cat}>
-                        {cat} ({formatPersianNumber(count)})
-                      </option>
-                    );
-                  })}
-                </select>
+                  همه دسته‌بندی‌ها ({formatPersianNumber(questions.length)})
+                </button>
               </div>
 
-              <div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                {allCategories.map((cat) => {
+                  const isSelected = selectedCategories.includes(cat);
+                  const count = categoryCountMap.get(cat) ?? 0;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isSelected}
+                      onClick={() => toggleActiveCategoryImmediate(cat)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-right text-xs transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--accent-ink)]/50 hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            isSelected
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3" aria-hidden="true" />}
+                        </span>
+                        <span className="truncate">{cat}</span>
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                        {formatPersianNumber(count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="max-w-sm">
                 <label
                   htmlFor="quiz-diff-filter"
                   className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"

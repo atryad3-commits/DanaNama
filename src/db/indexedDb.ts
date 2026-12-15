@@ -13,6 +13,11 @@ import {
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {sanitizeHttpUrl} from '../utils/importExport';
+import {
+  cryptoRandomInt,
+  cryptoShuffle,
+  shuffleOptionsWithCorrectIndex,
+} from '../utils/random';
 
 const DB_NAME = 'dananama_knowledge_db';
 const DB_VERSION = 2;
@@ -52,7 +57,7 @@ export const DEFAULT_META: UserKnowledgeMeta = {
   autoCurateEnabled: false,
   autoCurateIntervalHours: 24,
   lastAutoCurateAt: null,
-  preferredMode: QuizSelectionMode.UnseenFirst,
+  preferredMode: QuizSelectionMode.Random,
   networkSyncUrl: '',
   autoNetworkSync: false,
   lastSyncedAt: null,
@@ -208,13 +213,14 @@ export async function initializeDatabase(): Promise<{
   if (existingAll.length === 0) {
     const now = new Date().toISOString();
     for (const seed of SEED_QUESTIONS) {
+      const placed = shuffleOptionsWithCorrectIndex(seed.options, seed.correctIndex);
       const item: KnowledgeQuestion = {
         id: generateId('seed'),
         hash: normalizeQuestionHash(seed.questionText),
         category: seed.category,
         questionText: seed.questionText.trim(),
-        options: seed.options,
-        correctIndex: seed.correctIndex,
+        options: placed.options,
+        correctIndex: placed.correctIndex,
         explanation: seed.explanation.trim(),
         sourceName: seed.sourceName.trim(),
         sourceUrl: seed.sourceUrl?.trim() || undefined,
@@ -233,10 +239,44 @@ export async function initializeDatabase(): Promise<{
     }
   } else {
     // Seamless v1 -> v2 record migration preserving all user data
+    const existingHashes = new Set<string>();
     for (const item of existingAll) {
       const migrated = upgradeQuestionShape(item, deviceId);
+      existingHashes.add(migrated.record.hash);
       if (migrated.changed) {
         qStore.put(migrated.record);
+      }
+    }
+
+    // Add starter questions for newly introduced categories without duplicating or restoring deleted items
+    const now = new Date().toISOString();
+    for (const seed of SEED_QUESTIONS) {
+      const seedHash = normalizeQuestionHash(seed.questionText);
+      if (!existingHashes.has(seedHash)) {
+        const placed = shuffleOptionsWithCorrectIndex(seed.options, seed.correctIndex);
+        const item: KnowledgeQuestion = {
+          id: generateId('seed'),
+          hash: seedHash,
+          category: seed.category,
+          questionText: seed.questionText.trim(),
+          options: placed.options,
+          correctIndex: placed.correctIndex,
+          explanation: seed.explanation.trim(),
+          sourceName: seed.sourceName.trim(),
+          sourceUrl: seed.sourceUrl?.trim() || undefined,
+          difficulty: seed.difficulty,
+          shownCount: 0,
+          lastShownAt: null,
+          answerHistory: [],
+          createdAt: now,
+          updatedAt: now,
+          revision: 1,
+          originDeviceId: deviceId,
+          deletedAt: null,
+          origin: seed.origin ?? QuestionOrigin.Seed,
+        };
+        qStore.put(item);
+        existingHashes.add(seedHash);
       }
     }
   }
@@ -417,23 +457,7 @@ function shuffleOptionsWithIndex(
   options: [string, string, string, string],
   correctIndex: number
 ): {options: [string, string, string, string]; correctIndex: number} {
-  const indexed = options.map((text, idx) => ({text, isCorrect: idx === correctIndex}));
-  for (let i = indexed.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = indexed[i];
-    indexed[i] = indexed[j];
-    indexed[j] = tmp;
-  }
-  const newCorrectIndex = indexed.findIndex((item) => item.isCorrect);
-  return {
-    options: [
-      indexed[0].text,
-      indexed[1].text,
-      indexed[2].text,
-      indexed[3].text,
-    ],
-    correctIndex: newCorrectIndex >= 0 ? newCorrectIndex : 0,
-  };
+  return shuffleOptionsWithCorrectIndex(options, correctIndex);
 }
 
 export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Promise<{
@@ -672,18 +696,42 @@ export async function applyRemoteSyncChanges(
   return {inserted, merged};
 }
 
+function pickCryptographicRandom(
+  candidates: KnowledgeQuestion[],
+  excludeId?: string | null,
+  recentIds?: readonly string[]
+): KnowledgeQuestion {
+  let working = candidates;
+  if (working.length > 1 && excludeId) {
+    working = working.filter((q) => q.id !== excludeId);
+  }
+  if (working.length > 1 && recentIds && recentIds.length > 0) {
+    const recentSet = new Set(recentIds);
+    const fresh = working.filter((q) => !recentSet.has(q.id));
+    if (fresh.length > 0) {
+      working = fresh;
+    }
+  }
+  const shuffled = cryptoShuffle(working);
+  return shuffled[cryptoRandomInt(shuffled.length)];
+}
+
 export function selectNextQuestion(
   questions: KnowledgeQuestion[],
   options: {
-    category: QuestionCategory | 'ALL';
+    categories: QuestionCategory[];
     difficulty?: DifficultyLevel | 'ALL';
     mode: QuizSelectionMode;
     excludeId?: string | null;
+    recentIds?: readonly string[];
   }
 ): {question: KnowledgeQuestion | null; fallbackReason?: string} {
+  const selectedCategorySet =
+    options.categories.length > 0 ? new Set(options.categories) : null;
+
   let pool = questions.filter((q) => {
     if (q.deletedAt) return false;
-    if (options.category !== 'ALL' && q.category !== options.category) return false;
+    if (selectedCategorySet && !selectedCategorySet.has(q.category)) return false;
     if (options.difficulty && options.difficulty !== 'ALL' && q.difficulty !== options.difficulty) {
       return false;
     }
@@ -705,19 +753,19 @@ export function selectNextQuestion(
       return !latest.isCorrect;
     });
     if (mistaken.length > 0) {
-      const idx = Math.floor(Math.random() * mistaken.length);
-      return {question: mistaken[idx]};
+      return {
+        question: pickCryptographicRandom(mistaken, options.excludeId, options.recentIds),
+      };
     }
-    const idx = Math.floor(Math.random() * pool.length);
     return {
-      question: pool[idx],
+      question: pickCryptographicRandom(pool, options.excludeId, options.recentIds),
       fallbackReason: 'با این فیلترها سوالِ دارای پاسخ نادرست اخیر یافت نشد؛ یک سوال تصادفی نمایش داده شد.',
     };
   }
 
   if (options.mode === QuizSelectionMode.SmartReview) {
     const nowMs = Date.now();
-    const scored = pool.map((q) => {
+    const scored = cryptoShuffle(pool).map((q) => {
       const history = q.answerHistory || [];
       const lastAns = history[0];
       const totalAns = history.length;
@@ -733,25 +781,30 @@ export function selectNextQuestion(
       return {q, priority};
     });
     scored.sort((a, b) => b.priority - a.priority);
-    const topBandSize = Math.min(scored.length, Math.max(2, Math.ceil(scored.length * 0.25)));
-    const pickIdx = Math.floor(Math.random() * topBandSize);
-    return {question: scored[pickIdx].q};
+    const topBandSize = Math.min(scored.length, Math.max(2, Math.ceil(scored.length * 0.3)));
+    const topBand = scored.slice(0, topBandSize).map((item) => item.q);
+    return {
+      question: pickCryptographicRandom(topBand, options.excludeId, options.recentIds),
+    };
   }
 
   if (options.mode === QuizSelectionMode.UnseenFirst) {
     const unseen = pool.filter((q) => q.shownCount === 0);
     if (unseen.length > 0) {
-      const idx = Math.floor(Math.random() * unseen.length);
-      return {question: unseen[idx]};
+      return {
+        question: pickCryptographicRandom(unseen, options.excludeId, options.recentIds),
+      };
     }
     const minShown = Math.min(...pool.map((q) => q.shownCount));
     const leastShown = pool.filter((q) => q.shownCount === minShown);
-    const idx = Math.floor(Math.random() * leastShown.length);
-    return {question: leastShown[idx]};
+    return {
+      question: pickCryptographicRandom(leastShown, options.excludeId, options.recentIds),
+    };
   }
 
-  const randomIndex = Math.floor(Math.random() * pool.length);
-  return {question: pool[randomIndex]};
+  return {
+    question: pickCryptographicRandom(pool, options.excludeId, options.recentIds),
+  };
 }
 
 export async function exportFullBackup(): Promise<KnowledgeBackupPayload> {

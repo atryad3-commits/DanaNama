@@ -41,18 +41,20 @@ export default function App() {
   const [questions, setQuestions] = useState<KnowledgeQuestion[]>([]);
   const [meta, setMeta] = useState<UserKnowledgeMeta>(DEFAULT_META);
 
-  const [selectedCategory, setSelectedCategory] = useState<QuestionCategory | 'ALL'>('ALL');
+  const [selectedCategories, setSelectedCategories] = useState<QuestionCategory[]>([]);
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyLevel | 'ALL'>('ALL');
   const [selectionMode, setSelectionMode] = useState<QuizSelectionMode>(
-    QuizSelectionMode.UnseenFirst
+    QuizSelectionMode.Random
   );
   const [currentQuestionId, setCurrentQuestionId] = useState<string | null>(null);
+  const [presentationNonce, setPresentationNonce] = useState(0);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [autoCurateBanner, setAutoCurateBanner] = useState<string | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   const autoCurateAttemptedRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
+  const recentQuestionIdsRef = useRef<string[]>([]);
   const questionsRef = useRef<KnowledgeQuestion[]>(questions);
 
   useEffect(() => {
@@ -93,15 +95,29 @@ export default function App() {
   const presentQuestion = useCallback(
     async (
       pool: KnowledgeQuestion[],
-      category: QuestionCategory | 'ALL',
+      categories: QuestionCategory[],
       difficulty: DifficultyLevel | 'ALL',
       mode: QuizSelectionMode,
       excludeId?: string | null,
       specificQuestion?: KnowledgeQuestion
     ) => {
+      const catSet = categories.length > 0 ? new Set(categories) : null;
+      const matchingPoolSize = pool.filter(
+        (q) =>
+          !q.deletedAt &&
+          (!catSet || catSet.has(q.category)) &&
+          (difficulty === 'ALL' || q.difficulty === difficulty)
+      ).length;
+
       const target = specificQuestion
         ? {question: specificQuestion, fallbackReason: undefined}
-        : selectNextQuestion(pool, {category, difficulty, mode, excludeId});
+        : selectNextQuestion(pool, {
+            categories,
+            difficulty,
+            mode,
+            excludeId,
+            recentIds: recentQuestionIdsRef.current,
+          });
 
       setFallbackNotice(target.fallbackReason ?? null);
 
@@ -109,6 +125,17 @@ export default function App() {
         setCurrentQuestionId(null);
         return;
       }
+
+      const maxHistoryLen = Math.max(1, Math.min(matchingPoolSize - 1, 120));
+      const nextRecent = recentQuestionIdsRef.current.filter((id) => id !== target.question!.id);
+      nextRecent.push(target.question.id);
+      if (nextRecent.length > maxHistoryLen) {
+        recentQuestionIdsRef.current = nextRecent.slice(-maxHistoryLen);
+      } else {
+        recentQuestionIdsRef.current = nextRecent;
+      }
+
+      setPresentationNonce((n) => n + 1);
 
       const updated = await indexedDbRepository.incrementShown(target.question.id);
       if (updated) {
@@ -204,12 +231,12 @@ export default function App() {
         if (cancelled) return;
         setQuestions(initialQuestions);
         setMeta(initialMeta);
-        setSelectionMode(initialMeta.preferredMode ?? QuizSelectionMode.UnseenFirst);
+        setSelectionMode(initialMeta.preferredMode ?? QuizSelectionMode.Random);
         await presentQuestion(
           initialQuestions,
+          [],
           'ALL',
-          'ALL',
-          initialMeta.preferredMode ?? QuizSelectionMode.UnseenFirst,
+          initialMeta.preferredMode ?? QuizSelectionMode.Random,
           null
         );
         setIsReady(true);
@@ -296,33 +323,46 @@ export default function App() {
   const handleNextQuestion = async () => {
     await presentQuestion(
       questions,
-      selectedCategory,
+      selectedCategories,
       selectedDifficulty,
       selectionMode,
       currentQuestionId
     );
   };
 
-  const handleChangeCategory = async (category: QuestionCategory | 'ALL') => {
-    setSelectedCategory(category);
+  const handleApplyQuizSelection = async (
+    categories: QuestionCategory[],
+    difficulty: DifficultyLevel | 'ALL',
+    forceRandom = false
+  ) => {
+    const nextCategories = Array.from(new Set(categories));
+    setSelectedCategories(nextCategories);
+    setSelectedDifficulty(difficulty);
+    recentQuestionIdsRef.current = [];
+    let activeMode = selectionMode;
+    if (forceRandom && selectionMode !== QuizSelectionMode.Random) {
+      activeMode = QuizSelectionMode.Random;
+      setSelectionMode(QuizSelectionMode.Random);
+      const updatedMeta = await indexedDbRepository.updateMeta({
+        preferredMode: QuizSelectionMode.Random,
+      });
+      setMeta(updatedMeta);
+    }
     await presentQuestion(
       questions,
-      category,
-      selectedDifficulty,
-      selectionMode,
+      nextCategories,
+      difficulty,
+      activeMode,
       currentQuestionId
     );
+  };
+
+  const handleChangeCategories = async (categories: QuestionCategory[]) => {
+    await handleApplyQuizSelection(categories, selectedDifficulty, false);
   };
 
   const handleChangeDifficulty = async (difficulty: DifficultyLevel | 'ALL') => {
-    setSelectedDifficulty(difficulty);
-    await presentQuestion(
-      questions,
-      selectedCategory,
-      difficulty,
-      selectionMode,
-      currentQuestionId
-    );
+    await handleApplyQuizSelection(selectedCategories, difficulty, false);
   };
 
   const handleChangeMode = async (mode: QuizSelectionMode) => {
@@ -331,7 +371,7 @@ export default function App() {
     setMeta(updatedMeta);
     await presentQuestion(
       questions,
-      selectedCategory,
+      selectedCategories,
       selectedDifficulty,
       mode,
       currentQuestionId
@@ -345,20 +385,22 @@ export default function App() {
   };
 
   const handleStartFilteredQuiz = async (
-    category: QuestionCategory | 'ALL',
+    categories: QuestionCategory[],
     difficulty: DifficultyLevel | 'ALL'
   ) => {
-    setSelectedCategory(category);
+    const nextCategories = Array.from(new Set(categories));
+    setSelectedCategories(nextCategories);
     setSelectedDifficulty(difficulty);
+    recentQuestionIdsRef.current = [];
     setActiveView('quiz');
-    await presentQuestion(questions, category, difficulty, selectionMode, currentQuestionId);
+    await presentQuestion(questions, nextCategories, difficulty, selectionMode, currentQuestionId);
   };
 
   const handlePracticeSingleQuestion = async (q: KnowledgeQuestion) => {
-    setSelectedCategory(q.category);
+    setSelectedCategories([q.category]);
     setSelectedDifficulty(q.difficulty);
     setActiveView('quiz');
-    await presentQuestion(questions, q.category, q.difficulty, selectionMode, null, q);
+    await presentQuestion(questions, [q.category], q.difficulty, selectionMode, null, q);
   };
 
   const handleDeleteQuestion = async (questionId: string) => {
@@ -367,7 +409,7 @@ export default function App() {
     setQuestions(refreshed);
     scheduleAutoNetworkSync(meta.autoNetworkSync);
     if (currentQuestionId === questionId) {
-      await presentQuestion(refreshed, selectedCategory, selectedDifficulty, selectionMode, null);
+      await presentQuestion(refreshed, selectedCategories, selectedDifficulty, selectionMode, null);
     }
   };
 
@@ -399,7 +441,7 @@ export default function App() {
     if (!currentQuestionId && refreshedQuestions.length > 0) {
       await presentQuestion(
         refreshedQuestions,
-        selectedCategory,
+        selectedCategories,
         selectedDifficulty,
         selectionMode,
         null
@@ -427,9 +469,12 @@ export default function App() {
     ]);
     setQuestions(refreshedQuestions);
     setMeta(refreshedMeta);
+    recentQuestionIdsRef.current = [];
+    setSelectedCategories([]);
+    setSelectedDifficulty('ALL');
     await presentQuestion(
       refreshedQuestions,
-      'ALL',
+      [],
       'ALL',
       refreshedMeta.preferredMode,
       null
@@ -553,14 +598,16 @@ export default function App() {
             questions={questions}
             meta={meta}
             currentQuestion={currentQuestion}
-            selectedCategory={selectedCategory}
+            presentationNonce={presentationNonce}
+            selectedCategories={selectedCategories}
             selectedDifficulty={selectedDifficulty}
             selectionMode={selectionMode}
             fallbackNotice={fallbackNotice}
             theme={theme}
             onChangeTheme={setTheme}
-            onChangeCategory={handleChangeCategory}
+            onChangeCategories={handleChangeCategories}
             onChangeDifficulty={handleChangeDifficulty}
+            onApplySelection={handleApplyQuizSelection}
             onChangeMode={handleChangeMode}
             onUpdateDailyGoal={handleUpdateDailyGoal}
             onSelectAnswer={handleSelectAnswer}

@@ -1,12 +1,14 @@
 import React, {useMemo, useState} from 'react';
 import {
   BarChart3,
+  Check,
   CheckCircle2,
   ExternalLink,
   Eye,
   Pencil,
   Play,
   Search,
+  Shuffle,
   Trash2,
   X,
   XCircle,
@@ -29,7 +31,7 @@ import {QuestionEditorModal} from './QuestionEditorModal';
 interface CatalogViewProps {
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
-  onStartFilteredQuiz: (category: QuestionCategory | 'ALL', difficulty: DifficultyLevel | 'ALL') => void;
+  onStartFilteredQuiz: (categories: QuestionCategory[], difficulty: DifficultyLevel | 'ALL') => void;
   onPracticeSingleQuestion: (question: KnowledgeQuestion) => void;
   onCorrectQuestion: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
   onDeleteQuestion: (questionId: string) => Promise<void>;
@@ -57,12 +59,19 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onDeleteQuestion,
 }) => {
   const [groupMode, setGroupMode] = useState<'category' | 'difficulty'>('category');
+  const [selectedQuizCategories, setSelectedQuizCategories] = useState<QuestionCategory[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<QuestionCategory | 'ALL'>('ALL');
   const [difficultyFilter, setDifficultyFilter] = useState<DifficultyLevel | 'ALL'>('ALL');
   const [originFilter, setOriginFilter] = useState<QuestionOrigin | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [inspectingQuestion, setInspectingQuestion] = useState<KnowledgeQuestion | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<KnowledgeQuestion | null>(null);
+
+  const toggleQuizCategory = (cat: QuestionCategory) => {
+    setSelectedQuizCategories((prev) =>
+      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
+    );
+  };
 
   const analytics = useMemo(
     () => computeKnowledgeAnalytics(questions, meta),
@@ -137,7 +146,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                بر اساس موضوع ({formatPersianNumber(8)})
+                بر اساس موضوع ({formatPersianNumber(categorySummaries.length)})
               </button>
               <button
                 type="button"
@@ -152,10 +161,27 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </button>
             </div>
 
+            {selectedQuizCategories.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onStartFilteredQuiz(selectedQuizCategories, 'ALL')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  شروع آزمون از {formatPersianNumber(selectedQuizCategories.length)} دسته انتخابی
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => onStartFilteredQuiz('ALL', 'ALL')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onStartFilteredQuiz([], 'ALL')}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedQuizCategories.length > 0
+                  ? 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                  : 'text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+              }`}
             >
               <Play className="w-3.5 h-3.5" aria-hidden="true" />
               <span>آزمون از همه</span>
@@ -166,47 +192,65 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         {groupMode === 'category' ? (
           <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {categorySummaries.map((item) => {
-              const isSelected = categoryFilter === item.category;
+              const isTableFiltered = categoryFilter === item.category;
+              const isPickedForQuiz = selectedQuizCategories.includes(item.category);
               return (
                 <div
                   key={item.category}
                   className={`rounded-xl border p-5 transition-colors flex flex-col justify-between bg-[var(--bg-surface)] shadow-[var(--card-shadow)] ${
-                    isSelected
+                    isPickedForQuiz || isTableFiltered
                       ? 'border-[var(--accent-ink)]'
                       : 'border-[var(--border-hairline)] hover:border-[var(--accent-ink)]/50'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] tabular-nums">
-                      <span>{formatPersianNumber(item.total)} سوال</span>
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isPickedForQuiz}
+                        onClick={() => toggleQuizCategory(item.category)}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent-ink)] cursor-pointer"
+                      >
+                        <span
+                          className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                            isPickedForQuiz
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-input)]'
+                          }`}
+                        >
+                          {isPickedForQuiz && <Check className="w-3 h-3" aria-hidden="true" />}
+                        </span>
+                        <span>{isPickedForQuiz ? 'انتخاب شده' : 'انتخاب ترکیبی'}</span>
+                      </button>
                       <span>
                         {item.accuracy !== null
                           ? `دقت ${formatPersianNumber(item.accuracy)}٪`
                           : 'بدون پاسخ'}
                       </span>
                     </div>
-                    <h2 className="mt-2 font-serif text-base font-bold text-[var(--text-primary)]">
+                    <h2 className="mt-2.5 font-serif text-base font-bold text-[var(--text-primary)]">
                       {item.category}
                     </h2>
                     <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
-                      {formatPersianNumber(item.unseen)} سوال دیده‌نشده
+                      {formatPersianNumber(item.total)} سوال · {formatPersianNumber(item.unseen)} دیده‌نشده
                     </p>
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => setCategoryFilter(isSelected ? 'ALL' : item.category)}
+                      onClick={() => setCategoryFilter(isTableFiltered ? 'ALL' : item.category)}
                       className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
                     >
-                      {isSelected ? 'نمایش همه در جدول' : 'فهرست سوالات'}
+                      {isTableFiltered ? 'نمایش همه در جدول' : 'فهرست سوالات'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => onStartFilteredQuiz(item.category, 'ALL')}
+                      onClick={() => onStartFilteredQuiz([item.category], 'ALL')}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      <span>آزمون</span>
+                      <span>آزمون تکی</span>
                       <Play className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </div>
@@ -257,7 +301,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onStartFilteredQuiz('ALL', item.difficulty)}
+                      onClick={() => onStartFilteredQuiz([], item.difficulty)}
                       className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
                     >
                       <span>شروع آزمون {item.difficulty}</span>

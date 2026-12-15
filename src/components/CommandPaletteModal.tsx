@@ -23,7 +23,7 @@ interface CommandPaletteModalProps {
   onClose: () => void;
   onNavigateView: (view: 'quiz' | 'catalog' | 'curate' | 'backup') => void;
   onStartFilteredQuiz: (
-    category: QuestionCategory | 'ALL',
+    categories: QuestionCategory[],
     difficulty: DifficultyLevel | 'ALL'
   ) => void;
   onPracticeQuestion: (question: KnowledgeQuestion) => void;
@@ -202,7 +202,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => {
-                      onStartFilteredQuiz(cat, 'ALL');
+                      onStartFilteredQuiz([cat], 'ALL');
                       onClose();
                     }}
                     className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer text-right"

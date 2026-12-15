@@ -9,6 +9,14 @@ export enum QuestionCategory {
   NatureBiology = 'طبیعت و زیست‌شناسی',
   EconomySociety = 'اقتصاد و جامعه',
   SportsCulture = 'ورزش و فرهنگ عمومی',
+  PhysicsChemistry = 'فیزیک و شیمی',
+  MedicineHealth = 'پزشکی و سلامت',
+  MathLogic = 'ریاضیات و منطق',
+  DigitalAI = 'فناوری اطلاعات و هوش مصنوعی',
+  CinemaMusic = 'سینما و موسیقی',
+  ArchitectureHeritage = 'معماری و آثار تاریخی',
+  PhilosophyThought = 'فلسفه و اندیشه',
+  IranianStudies = 'ایران‌شناسی و تمدن ایرانی',
 }
 
 export enum DifficultyLevel {
