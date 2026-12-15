@@ -466,7 +466,7 @@ export default function App() {
       <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
-        <div className="mx-auto max-w-[1200px] px-6 h-16 flex items-center justify-between gap-8">
+        <div className="w-full px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => setActiveView('quiz')}
@@ -532,8 +532,8 @@ export default function App() {
       </header>
 
       {autoCurateBanner && (
-        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-6 py-2.5">
-          <div className="mx-auto max-w-[1200px] flex items-center justify-between gap-4 text-xs text-[var(--text-primary)]">
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 sm:px-6 lg:px-10 py-2.5">
+          <div className="w-full flex items-center justify-between gap-4 text-xs text-[var(--text-primary)]">
             <span>{autoCurateBanner}</span>
             <button
               type="button"
@@ -607,8 +607,8 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[var(--border-hairline)] py-5 px-6 text-xs text-[var(--text-muted)]">
-        <div className="mx-auto max-w-[1200px] flex flex-wrap items-center justify-between gap-4">
+      <footer className="border-t border-[var(--border-hairline)] py-5 px-4 sm:px-6 lg:px-10 text-xs text-[var(--text-muted)]">
+        <div className="w-full flex flex-wrap items-center justify-between gap-4">
           <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
           <span className="tabular-nums">
             دیتابیس نسخه {formatPersianNumber(meta.schemaVersion)} ({formatPersianNumber(questions.length)} پرسش فعال)

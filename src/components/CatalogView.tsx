@@ -113,7 +113,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, [questions, categoryFilter, difficultyFilter, originFilter, searchQuery]);
 
   return (
-    <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-10">
+    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-10">
       {/* Categorized Overview (Topic OR Difficulty) */}
       <section>
         <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">

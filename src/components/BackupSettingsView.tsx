@@ -154,7 +154,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-8">
+    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
       <div className="pb-4 border-b border-[var(--border-hairline)]">
         <h1 className="font-serif text-2xl font-bold text-[var(--text-primary)]">
           ظاهر، شبکه، همگام‌سازی و پشتیبان‌گیری

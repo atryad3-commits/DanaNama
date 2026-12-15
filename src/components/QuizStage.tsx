@@ -1,10 +1,9 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   History,
   Loader2,
@@ -13,9 +12,12 @@ import {
   RotateCcw,
   Search,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Target,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import {motion} from 'motion/react';
@@ -35,6 +37,12 @@ import {
   formatPersianNumber,
   sanitizeHttpUrl,
 } from '../utils/importExport';
+import {
+  getSavedSoundPreference,
+  playCorrectSound,
+  playWrongSound,
+  saveSoundPreference,
+} from '../utils/soundEffects';
 import {QuestionEditorModal} from './QuestionEditorModal';
 
 interface QuizStageProps {
@@ -57,6 +65,8 @@ interface QuizStageProps {
   onNavigateCurator: () => void;
   onOpenCommandPalette: () => void;
 }
+
+type UtilityTab = 'stats' | 'history' | 'settings';
 
 const OPTION_LABELS = ['۱', '۲', '۳', '۴'];
 
@@ -95,8 +105,9 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   const [selectedOriginalIndex, setSelectedOriginalIndex] = useState<number | null>(null);
   const [latestResult, setLatestResult] = useState<AnswerRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [historyExpanded, setHistoryExpanded] = useState(true);
   const [isEditingQuestion, setIsEditingQuestion] = useState(false);
+  const [activeUtilityTab, setActiveUtilityTab] = useState<UtilityTab>('stats');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getSavedSoundPreference());
 
   const [isLoadingDeepDive, setIsLoadingDeepDive] = useState(false);
   const [deepDiveNote, setDeepDiveNote] = useState<{
@@ -104,6 +115,8 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     memoryTip: string;
   } | null>(null);
   const [deepDiveError, setDeepDiveError] = useState<string | null>(null);
+
+  const utilityDeckRef = useRef<HTMLElement | null>(null);
 
   // Shuffle option display order freshly each time a question is presented
   const presentationKey = currentQuestion
@@ -124,8 +137,27 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     setIsLoadingDeepDive(false);
   }, [presentationKey]);
 
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    saveSoundPreference(next);
+    if (next) {
+      playCorrectSound();
+    }
+  };
+
   const handleOptionClick = async (originalIndex: number) => {
     if (!currentQuestion || selectedOriginalIndex !== null || isSubmitting) return;
+
+    const isCorrect = originalIndex === currentQuestion.correctIndex;
+    if (soundEnabled) {
+      if (isCorrect) {
+        playCorrectSound();
+      } else {
+        playWrongSound();
+      }
+    }
+
     setIsSubmitting(true);
     setSelectedOriginalIndex(originalIndex);
     try {
@@ -171,6 +203,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     } finally {
       setIsLoadingDeepDive(false);
     }
+  };
+
+  const openUtilityTab = (tab: UtilityTab) => {
+    setActiveUtilityTab(tab);
+    utilityDeckRef.current?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   };
 
   useEffect(() => {
@@ -226,519 +263,438 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] px-6 py-8">
-      {/* Workspace Filter & Selection Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)]">
-            <button
-              type="button"
-              onClick={() => onChangeMode(QuizSelectionMode.Random)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectionMode === QuizSelectionMode.Random
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>کاملاً تصادفی</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode(QuizSelectionMode.UnseenFirst)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectionMode === QuizSelectionMode.UnseenFirst
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>جدیدها در اولویت</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode(QuizSelectionMode.SmartReview)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectionMode === QuizSelectionMode.SmartReview
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>مرور هوشمند</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode(QuizSelectionMode.ReviewMistakes)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                selectionMode === QuizSelectionMode.ReviewMistakes
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>مرور اشتباهات</span>
-            </button>
-          </div>
-
-          <select
-            aria-label="فیلتر دسته‌بندی سوال"
-            value={selectedCategory}
-            onChange={(e) => onChangeCategory(e.target.value as QuestionCategory | 'ALL')}
-            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent-ink)] cursor-pointer"
-          >
-            <option value="ALL">همه دسته‌بندی‌ها ({formatPersianNumber(questions.length)})</option>
-            {Object.values(QuestionCategory).map((cat) => {
-              const count = questions.filter((q) => q.category === cat).length;
-              return (
-                <option key={cat} value={cat}>
-                  {cat} ({formatPersianNumber(count)})
-                </option>
-              );
-            })}
-          </select>
-
-          <select
-            aria-label="فیلتر سطح سختی سوال"
-            value={selectedDifficulty}
-            onChange={(e) => onChangeDifficulty(e.target.value as DifficultyLevel | 'ALL')}
-            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent-ink)] cursor-pointer"
-          >
-            <option value="ALL">همه سطوح سختی</option>
-            {Object.values(DifficultyLevel).map((diff) => {
-              const count = questions.filter((q) => q.difficulty === diff).length;
-              return (
-                <option key={diff} value={diff}>
-                  سطح {diff} ({formatPersianNumber(count)})
-                </option>
-              );
-            })}
-          </select>
+    <div className="w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6">
+      {/* Quiet, Distraction-Free Top Utility Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center gap-2 tabular-nums">
+          <span>
+            امتیاز:{' '}
+            <strong className="font-semibold text-[var(--accent-ink)]">
+              {formatPersianNumber(meta.totalScore)}
+            </strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            هدف امروز:{' '}
+            <strong className="font-semibold text-[var(--text-primary)]">
+              {formatPersianNumber(analytics.todayAnswered)} / {formatPersianNumber(analytics.dailyGoal)}
+            </strong>
+          </span>
+          {(selectedCategory !== 'ALL' || selectedDifficulty !== 'ALL') && (
+            <>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => openUtilityTab('settings')}
+                className="text-[var(--accent-ink)] hover:underline cursor-pointer"
+              >
+                فیلتر:{' '}
+                {selectedCategory !== 'ALL' ? selectedCategory : 'همه دسته‌ها'}
+                {selectedDifficulty !== 'ALL' ? ` (${selectedDifficulty})` : ''}
+              </button>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {/* Quick 3-Theme Switcher */}
-          <div
-            className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)]"
-            role="group"
-            aria-label="انتخاب تم ظاهری"
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-pressed={soundEnabled}
+            title={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {THEME_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onChangeTheme(opt.id)}
-                title={opt.label}
-                aria-label={`تم ${opt.label}`}
-                aria-pressed={theme === opt.id}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  theme === opt.id
-                    ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {renderThemeIcon(opt.id)}
-                <span className="hidden sm:inline">{opt.label}</span>
-              </button>
-            ))}
-          </div>
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            )}
+            <span>{soundEnabled ? 'صدا روشن' : 'صدا خاموش'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openUtilityTab('settings')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>فیلترها</span>
+          </button>
 
           <button
             type="button"
             onClick={onNextQuestion}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>سوال تصادفی دیگر</span>
+            <span>سوال دیگر</span>
           </button>
         </div>
       </div>
 
       {fallbackNotice && (
-        <div className="mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
           {fallbackNotice}
         </div>
       )}
 
-      {/* Two-Column Encyclopedic Workspace */}
-      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Main Question Stage */}
-        <section className="lg:col-span-8">
-          {!currentQuestion ? (
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center shadow-[var(--card-shadow)]">
-              <h2 className="font-serif text-xl font-semibold text-[var(--text-primary)]">
-                با فیلترهای فعلی سوالی یافت نشد
-              </h2>
-              <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                فیلتر دسته‌بندی یا سطح سختی را تغییر دهید یا از بخش ارتقای بانک، سوالات جدید اضافه کنید.
-              </p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeCategory('ALL');
-                    onChangeDifficulty('ALL');
-                  }}
-                  className="px-4 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors cursor-pointer"
-                >
-                  نمایش همه سوالات
-                </button>
-                <button
-                  type="button"
-                  onClick={onNavigateCurator}
-                  className="px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
-                >
-                  افزودن یا گردآوری سوال
-                </button>
-              </div>
+      {/* Primary Centerpiece: Focused Question & 4 Answer Options */}
+      <section aria-label="سوال و گزینه‌های پاسخ">
+        {!currentQuestion ? (
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center shadow-[var(--card-shadow)]">
+            <h2 className="font-serif text-xl font-semibold text-[var(--text-primary)]">
+              با فیلترهای فعلی سوالی یافت نشد
+            </h2>
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+              فیلتر دسته‌بندی یا سطح سختی را تغییر دهید یا از بخش ارتقای بانک، سوالات جدید اضافه کنید.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeCategory('ALL');
+                  onChangeDifficulty('ALL');
+                }}
+                className="px-4 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors cursor-pointer"
+              >
+                نمایش همه سوالات
+              </button>
+              <button
+                type="button"
+                onClick={onNavigateCurator}
+                className="px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
+              >
+                افزودن یا گردآوری سوال
+              </button>
             </div>
-          ) : (
-            <motion.article
-              key={presentationKey}
-              initial={{opacity: 0, y: 6}}
-              animate={{opacity: 1, y: 0}}
-              transition={{duration: 0.16}}
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 shadow-[var(--card-shadow)]"
-            >
-              {/* Unboxed Metadata Header + Correction Trigger */}
-              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] pb-5 border-b border-[var(--border-hairline)]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[var(--accent-ink)]">
-                    {currentQuestion.category}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>سطح {currentQuestion.difficulty}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>منبع: {currentQuestion.sourceName}</span>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                    تعداد نمایش: {formatPersianNumber(currentQuestion.shownCount)} بار
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingQuestion(true)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
-                    title="تصحیح سوال یا گزینه صحیح"
-                  >
-                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>تصحیح سوال/پاسخ</span>
-                  </button>
-                </div>
+          </div>
+        ) : (
+          <motion.article
+            key={presentationKey}
+            initial={{opacity: 0, y: 6}}
+            animate={{opacity: 1, y: 0}}
+            transition={{duration: 0.16}}
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 md:p-10 shadow-[var(--card-shadow)]"
+          >
+            {/* Unboxed 1-Line Metadata Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] pb-4 border-b border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[var(--accent-ink)]">
+                  {currentQuestion.category}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>سطح {currentQuestion.difficulty}</span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  نمایش {formatPersianNumber(currentQuestion.shownCount)} بار
+                </span>
               </div>
 
-              {/* Question Headline */}
-              <h1 className="mt-6 font-serif text-xl md:text-2xl font-semibold leading-[1.75] text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line">
-                {currentQuestion.questionText}
-              </h1>
+              <button
+                type="button"
+                onClick={() => setIsEditingQuestion(true)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
+                title="تصحیح سوال یا گزینه صحیح"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>تصحیح</span>
+              </button>
+            </div>
 
-              {/* Shuffled 4-Option Group */}
-              <div className="mt-7 space-y-3" role="radiogroup" aria-label="گزینه‌های پاسخ">
-                {optionPermutation.map((originalIdx, displayIdx) => {
-                  const optText = currentQuestion.options[originalIdx];
-                  const isAnswered = selectedOriginalIndex !== null;
-                  const isCorrectOption = originalIdx === currentQuestion.correctIndex;
-                  const isUserPick = originalIdx === selectedOriginalIndex;
+            {/* Question Stem */}
+            <h1 className="mt-6 font-serif text-xl sm:text-2xl font-semibold leading-[1.85] text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line">
+              {currentQuestion.questionText}
+            </h1>
 
-                  let containerClasses =
-                    'border-[var(--border-hairline)] bg-[var(--bg-input)] hover:border-[var(--accent-ink)] hover:bg-[var(--accent-soft)] text-[var(--text-primary)]';
-                  let badgeClasses =
-                    'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]';
+            {/* Focused 4-Option Group */}
+            <div className="mt-7 grid grid-cols-1 md:grid-cols-2 gap-4" role="radiogroup" aria-label="گزینه‌های پاسخ">
+              {optionPermutation.map((originalIdx, displayIdx) => {
+                const optText = currentQuestion.options[originalIdx];
+                const isAnswered = selectedOriginalIndex !== null;
+                const isCorrectOption = originalIdx === currentQuestion.correctIndex;
+                const isUserPick = originalIdx === selectedOriginalIndex;
 
-                  if (isAnswered) {
-                    if (isCorrectOption) {
-                      containerClasses =
-                        'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success-text)]';
-                      badgeClasses =
-                        'bg-[var(--success)] border-[var(--success)] text-white';
-                    } else if (isUserPick) {
-                      containerClasses =
-                        'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger-text)]';
-                      badgeClasses =
-                        'bg-[var(--danger)] border-[var(--danger)] text-white';
-                    } else {
-                      containerClasses =
-                        'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-75';
-                    }
+                let containerClasses =
+                  'border-[var(--border-hairline)] bg-[var(--bg-input)] hover:border-[var(--accent-ink)] hover:bg-[var(--accent-soft)] text-[var(--text-primary)]';
+                let badgeClasses =
+                  'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]';
+
+                if (isAnswered) {
+                  if (isCorrectOption) {
+                    containerClasses =
+                      'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success-text)]';
+                    badgeClasses =
+                      'bg-[var(--success)] border-[var(--success)] text-white';
+                  } else if (isUserPick) {
+                    containerClasses =
+                      'border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger-text)]';
+                    badgeClasses =
+                      'bg-[var(--danger)] border-[var(--danger)] text-white';
+                  } else {
+                    containerClasses =
+                      'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-70';
                   }
+                }
 
-                  return (
-                    <button
-                      key={`${currentQuestion.id}_${originalIdx}`}
-                      type="button"
-                      disabled={isAnswered || isSubmitting}
-                      onClick={() => handleOptionClick(originalIdx)}
-                      className={`w-full flex items-center justify-between gap-4 rounded-lg border px-4 py-3.5 text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
-                        isAnswered ? 'cursor-default' : 'cursor-pointer'
-                      } ${containerClasses}`}
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <span
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-xs font-medium tabular-nums transition-colors ${badgeClasses}`}
-                        >
-                          {OPTION_LABELS[displayIdx]}
-                        </span>
-                        <span className="text-sm md:text-[15px] font-medium leading-relaxed">
-                          {optText}
-                        </span>
-                      </div>
-
-                      {isAnswered && isCorrectOption && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success-ink)] shrink-0 whitespace-nowrap">
-                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                          <span>پاسخ صحیح</span>
-                        </span>
-                      )}
-                      {isAnswered && !isCorrectOption && isUserPick && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--danger-ink)] shrink-0 whitespace-nowrap">
-                          <XCircle className="w-4 h-4" aria-hidden="true" />
-                          <span>انتخاب شما</span>
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Immediate Result & Encyclopedic Explanation */}
-              {latestResult && (
-                <motion.div
-                  initial={{opacity: 0, y: 4}}
-                  animate={{opacity: 1, y: 0}}
-                  transition={{duration: 0.14}}
-                  className="mt-7 pt-6 border-t border-[var(--border-hairline)]"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      {selectedOriginalIndex === currentQuestion.correctIndex ? (
-                        <CheckCircle2
-                          className="w-5 h-5 text-[var(--success-ink)]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <XCircle
-                          className="w-5 h-5 text-[var(--danger-ink)]"
-                          aria-hidden="true"
-                        />
-                      )}
+                return (
+                  <button
+                    key={`${currentQuestion.id}_${originalIdx}`}
+                    type="button"
+                    disabled={isAnswered || isSubmitting}
+                    onClick={() => handleOptionClick(originalIdx)}
+                    className={`w-full min-h-[76px] flex items-center justify-between gap-4 rounded-xl border px-5 py-4 text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
+                      isAnswered ? 'cursor-default' : 'cursor-pointer'
+                    } ${containerClasses}`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
                       <span
-                        className={`text-sm font-bold ${
-                          selectedOriginalIndex === currentQuestion.correctIndex
-                            ? 'text-[var(--success-ink)]'
-                            : 'text-[var(--danger-ink)]'
-                        }`}
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold tabular-nums transition-colors ${badgeClasses}`}
                       >
-                        {selectedOriginalIndex === currentQuestion.correctIndex
-                          ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز)`
-                          : 'پاسخ نادرست بود — گزینه صحیح مشخص شده است'}
+                        {OPTION_LABELS[displayIdx]}
+                      </span>
+                      <span className="text-[15px] sm:text-base font-medium leading-relaxed">
+                        {optText}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleRequestDeepDive()}
-                        disabled={isLoadingDeepDive}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {isLoadingDeepDive ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                        )}
-                        <span>توضیح عمیق‌تر</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingQuestion(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>تصحیح پاسخ</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onNextQuestion}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <span>سوال بعدی</span>
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <p className="mt-3 text-sm leading-[1.85] text-[var(--text-secondary)]">
-                    {currentQuestion.explanation}
-                  </p>
-
-                  {deepDiveError && (
-                    <div className="mt-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
-                      {deepDiveError}
-                    </div>
-                  )}
-
-                  {deepDiveNote && (
-                    <div className="mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 space-y-2 text-xs leading-[1.8] text-[var(--text-primary)]">
-                      <p className="font-semibold text-[var(--accent-ink)]">
-                        یادداشت دانشنامه‌ای تکمیلی:
-                      </p>
-                      <p className="text-[var(--text-secondary)]">{deepDiveNote.deepNote}</p>
-                      {deepDiveNote.memoryTip && (
-                        <p className="pt-2 border-t border-[var(--border-hairline)] text-[var(--text-secondary)]">
-                          <strong className="text-[var(--success-ink)]">نکته به خاطر سپردن:</strong>{' '}
-                          {deepDiveNote.memoryTip}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
-                    <span>منبع ثبت‌شده: {currentQuestion.sourceName}</span>
-                    {currentQuestion.curatedBy && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>گردآوری: {currentQuestion.curatedBy}</span>
-                      </>
+                    {isAnswered && isCorrectOption && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success-ink)] shrink-0 whitespace-nowrap">
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>پاسخ صحیح</span>
+                      </span>
                     )}
-                    {safeSourceUrl && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <a
-                          href={safeSourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[var(--accent-ink)] hover:underline"
-                        >
-                          <span>مشاهده پیوند منبع</span>
-                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                        </a>
-                      </>
+                    {isAnswered && !isCorrectOption && isUserPick && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--danger-ink)] shrink-0 whitespace-nowrap">
+                        <XCircle className="w-4 h-4" aria-hidden="true" />
+                        <span>انتخاب شما</span>
+                      </span>
                     )}
-                  </div>
-                </motion.div>
-              )}
+                  </button>
+                );
+              })}
+            </div>
 
-              {/* Per-Question Exposure & Previous Answers History */}
-              <div className="mt-7 pt-5 border-t border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  onClick={() => setHistoryExpanded((v) => !v)}
-                  className="w-full flex items-center justify-between gap-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
+            {/* Immediate Result & Encyclopedic Explanation (shown only after answering) */}
+            {latestResult && (
+              <motion.div
+                initial={{opacity: 0, y: 4}}
+                animate={{opacity: 1, y: 0}}
+                transition={{duration: 0.14}}
+                className="mt-8 pt-6 border-t border-[var(--border-hairline)]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <History className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
-                    <span>
-                      سابقه مواجهه و پاسخ‌های قبلی شما به این سوال (
-                      <span className="tabular-nums">
-                        {formatPersianNumber(priorHistory.length)}
-                      </span>{' '}
-                      پاسخ پیشین)
+                    {selectedOriginalIndex === currentQuestion.correctIndex ? (
+                      <CheckCircle2
+                        className="w-5 h-5 text-[var(--success-ink)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <XCircle
+                        className="w-5 h-5 text-[var(--danger-ink)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={`text-sm font-bold ${
+                        selectedOriginalIndex === currentQuestion.correctIndex
+                          ? 'text-[var(--success-ink)]'
+                          : 'text-[var(--danger-ink)]'
+                      }`}
+                    >
+                      {selectedOriginalIndex === currentQuestion.correctIndex
+                        ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز)`
+                        : 'پاسخ نادرست بود — گزینه صحیح مشخص شده است'}
                     </span>
                   </div>
-                  {historyExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
-                  )}
-                </button>
 
-                {historyExpanded && (
-                  <div className="mt-3">
-                    {priorHistory.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                        تا پیش از این نوبت، پاسخی برای این سوال در دیتابیس ثبت نشده بود.
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestDeepDive()}
+                      disabled={isLoadingDeepDive}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {isLoadingDeepDive ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>توضیح عمیق‌تر</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingQuestion(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>تصحیح پاسخ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onNextQuestion}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>سوال بعدی</span>
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <p className="mt-3.5 text-sm leading-[1.9] text-[var(--text-secondary)]">
+                  {currentQuestion.explanation}
+                </p>
+
+                {deepDiveError && (
+                  <div className="mt-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
+                    {deepDiveError}
+                  </div>
+                )}
+
+                {deepDiveNote && (
+                  <div className="mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 space-y-2 text-xs leading-[1.8] text-[var(--text-primary)]">
+                    <p className="font-semibold text-[var(--accent-ink)]">
+                      یادداشت دانشنامه‌ای تکمیلی:
+                    </p>
+                    <p className="text-[var(--text-secondary)]">{deepDiveNote.deepNote}</p>
+                    {deepDiveNote.memoryTip && (
+                      <p className="pt-2 border-t border-[var(--border-hairline)] text-[var(--text-secondary)]">
+                        <strong className="text-[var(--success-ink)]">نکته به خاطر سپردن:</strong>{' '}
+                        {deepDiveNote.memoryTip}
                       </p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-right text-xs border-collapse">
-                          <thead>
-                            <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
-                              <th className="py-2 font-medium">نوبت</th>
-                              <th className="py-2 font-medium">تاریخ و زمان</th>
-                              <th className="py-2 font-medium">پاسخ شما در آن نوبت</th>
-                              <th className="py-2 font-medium">نتیجه</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[var(--border-hairline)]">
-                            {priorHistory.map((item, idx) => (
-                              <tr key={item.id} className="text-[var(--text-secondary)]">
-                                <td className="py-2 tabular-nums text-[var(--text-muted)]">
-                                  {formatPersianNumber(priorHistory.length - idx)}
-                                </td>
-                                <td className="py-2 tabular-nums whitespace-nowrap">
-                                  {formatPersianDate(item.answeredAt)}
-                                </td>
-                                <td className="py-2 text-[var(--text-primary)]">
-                                  {currentQuestion.options[item.selectedIndex] ?? '—'}
-                                </td>
-                                <td className="py-2 whitespace-nowrap">
-                                  {item.isCorrect ? (
-                                    <span className="inline-flex items-center gap-1 font-medium text-[var(--success-ink)]">
-                                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>درست</span>
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 font-medium text-[var(--danger-ink)]">
-                                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>نادرست</span>
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
                     )}
                   </div>
                 )}
-              </div>
-            </motion.article>
-          )}
-        </section>
 
-        {/* Margin Summary & Live Progress Sidebar */}
-        <aside className="lg:col-span-4 space-y-6">
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)]">
-            <h2 className="font-serif text-base font-bold text-[var(--text-primary)] pb-3 border-b border-[var(--border-hairline)]">
-              کارنامه دائمی شما
-            </h2>
-            <dl className="mt-4 grid grid-cols-2 gap-4">
+                <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+                  <span>منبع: {currentQuestion.sourceName}</span>
+                  {currentQuestion.curatedBy && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>گردآوری: {currentQuestion.curatedBy}</span>
+                    </>
+                  )}
+                  {safeSourceUrl && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <a
+                        href={safeSourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--accent-ink)] hover:underline"
+                      >
+                        <span>مشاهده پیوند منبع</span>
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
+                    </>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </motion.article>
+        )}
+      </section>
+
+      {/* Secondary & Auxiliary Panels Moved Below Into Clean Tabs */}
+      <section
+        ref={utilityDeckRef}
+        aria-label="جزئیات تکمیلی، کارنامه و تنظیمات آزمون"
+        className="pt-4 space-y-4"
+      >
+        <div
+          className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit"
+          role="tablist"
+          aria-label="تب‌های اطلاعات جانبی آزمون"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeUtilityTab === 'stats'}
+            onClick={() => setActiveUtilityTab('stats')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeUtilityTab === 'stats'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>کارنامه و هدف روزانه</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeUtilityTab === 'history'}
+            onClick={() => setActiveUtilityTab('history')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeUtilityTab === 'history'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="tabular-nums">
+              سابقه این سوال ({formatPersianNumber(priorHistory.length)})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeUtilityTab === 'settings'}
+            onClick={() => setActiveUtilityTab('settings')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeUtilityTab === 'settings'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>فیلترها، حالت و ظاهر</span>
+          </button>
+        </div>
+
+        {/* Tab 1: Scorecard, Daily Goal & Shortcuts */}
+        {activeUtilityTab === 'stats' && (
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] space-y-6">
+            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <dt className="text-xs text-[var(--text-muted)]">امتیاز کل</dt>
-                <dd className="mt-1 text-2xl font-bold text-[var(--accent-ink)] tabular-nums">
+                <dd className="mt-1 text-xl font-bold text-[var(--accent-ink)] tabular-nums">
                   {formatPersianNumber(meta.totalScore)}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-[var(--text-muted)]">دقت پاسخ‌گویی</dt>
-                <dd className="mt-1 text-2xl font-bold text-[var(--text-primary)] tabular-nums">
+                <dd className="mt-1 text-xl font-bold text-[var(--text-primary)] tabular-nums">
                   {formatPersianNumber(accuracy)}٪
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[var(--text-muted)]">زنجیره صحیح فعلی</dt>
-                <dd className="mt-1 text-lg font-semibold text-[var(--success-ink)] tabular-nums">
+                <dt className="text-xs text-[var(--text-muted)]">زنجیره صحیح</dt>
+                <dd className="mt-1 text-xl font-bold text-[var(--success-ink)] tabular-nums">
                   {formatPersianNumber(meta.currentStreak)}
-                  <span className="text-xs font-normal text-[var(--text-muted)] mr-1">
+                  <span className="text-xs font-normal text-[var(--text-muted)] mr-1.5">
                     (رکورد: {formatPersianNumber(meta.bestStreak)})
                   </span>
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[var(--text-muted)]">مجموع پاسخ‌ها</dt>
-                <dd className="mt-1 text-lg font-semibold text-[var(--text-primary)] tabular-nums">
+                <dt className="text-xs text-[var(--text-muted)]">مجموع پاسخ‌ها / کل بانک</dt>
+                <dd className="mt-1 text-xl font-bold text-[var(--text-primary)] tabular-nums">
                   {formatPersianNumber(meta.totalAnswered)}
+                  <span className="text-xs font-normal text-[var(--text-muted)] mr-1.5">
+                    / {formatPersianNumber(questions.length)} ({formatPersianNumber(unseenCount)} جدید)
+                  </span>
                 </dd>
               </div>
             </dl>
 
-            {/* Daily Goal Progress */}
-            <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
                   <Target className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
-                  <span>هدف روزانه</span>
+                  <span>پیشرفت هدف روزانه</span>
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="tabular-nums font-semibold text-[var(--text-primary)]">
@@ -749,7 +705,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     aria-label="تنظیم هدف روزانه"
                     value={analytics.dailyGoal}
                     onChange={(e) => void onUpdateDailyGoal(Number(e.target.value))}
-                    className="h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-input)] px-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                    className="h-7 rounded border border-[var(--border-hairline)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-secondary)] cursor-pointer"
                   >
                     <option value={5}>۵</option>
                     <option value={10}>۱۰</option>
@@ -771,57 +727,273 @@ export const QuizStage: React.FC<QuizStageProps> = ({
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] space-y-2 text-xs text-[var(--text-secondary)]">
-              <div className="flex items-center justify-between">
-                <span>کل سوالات موجود در دیتابیس</span>
-                <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                  {formatPersianNumber(questions.length)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>سوالات دیده‌نشده</span>
-                <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                  {formatPersianNumber(unseenCount)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-5 text-xs leading-relaxed text-[var(--text-secondary)] space-y-3">
-            <div>
-              <p className="font-semibold text-[var(--text-primary)]">میانبرهای صفحه کلید</p>
-              <p className="mt-1.5">
-                کلیدهای{' '}
-                <span className="font-mono bg-[var(--bg-surface)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
+            <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+              <p>
+                میانبرها: کلیدهای{' '}
+                <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
                   1
                 </span>{' '}
                 تا{' '}
-                <span className="font-mono bg-[var(--bg-surface)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
+                <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
                   4
                 </span>{' '}
                 برای انتخاب گزینه و{' '}
-                <span className="font-mono bg-[var(--bg-surface)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
+                <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
                   Enter
                 </span>{' '}
-                برای رفتن به سوال بعدی.
+                برای سوال بعدی.
               </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              className="w-full flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-input)] transition-colors cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+              >
                 <Search className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
-                <span>جستجوی سریع سوال، تم یا موضوع</span>
-              </span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]" dir="ltr">
-                Ctrl+K
-              </span>
-            </button>
+                <span>جستجوی سریع</span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]" dir="ltr">
+                  Ctrl+K
+                </span>
+              </button>
+            </div>
           </div>
-        </aside>
-      </div>
+        )}
+
+        {/* Tab 2: Exposure & Answer History of Current Question */}
+        {activeUtilityTab === 'history' && (
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] space-y-4">
+            {!currentQuestion ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                سوالی در حال نمایش نیست.
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)] pb-3 border-b border-[var(--border-hairline)]">
+                  <span>
+                    تعداد کل نمایش این سوال تاکنون:{' '}
+                    <strong className="text-[var(--text-primary)] tabular-nums">
+                      {formatPersianNumber(currentQuestion.shownCount)} بار
+                    </strong>
+                  </span>
+                  <span>منبع: {currentQuestion.sourceName}</span>
+                </div>
+
+                {priorHistory.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    تا پیش از این نوبت، پاسخی برای این سوال در دیتابیس ثبت نشده بود.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
+                          <th className="py-2 font-medium">نوبت</th>
+                          <th className="py-2 font-medium">تاریخ و زمان</th>
+                          <th className="py-2 font-medium">پاسخ شما در آن نوبت</th>
+                          <th className="py-2 font-medium">نتیجه</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-hairline)]">
+                        {priorHistory.map((item, idx) => (
+                          <tr key={item.id} className="text-[var(--text-secondary)]">
+                            <td className="py-2 tabular-nums text-[var(--text-muted)]">
+                              {formatPersianNumber(priorHistory.length - idx)}
+                            </td>
+                            <td className="py-2 tabular-nums whitespace-nowrap">
+                              {formatPersianDate(item.answeredAt)}
+                            </td>
+                            <td className="py-2 text-[var(--text-primary)]">
+                              {currentQuestion.options[item.selectedIndex] ?? '—'}
+                            </td>
+                            <td className="py-2 whitespace-nowrap">
+                              {item.isCorrect ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-[var(--success-ink)]">
+                                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>درست</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 font-medium text-[var(--danger-ink)]">
+                                  <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>نادرست</span>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Filters, Selection Mode, Sound & Theme */}
+        {activeUtilityTab === 'settings' && (
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] space-y-5">
+            <div>
+              <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                حالت انتخاب سوال
+              </p>
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit">
+                <button
+                  type="button"
+                  onClick={() => onChangeMode(QuizSelectionMode.Random)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectionMode === QuizSelectionMode.Random
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>کاملاً تصادفی</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode(QuizSelectionMode.UnseenFirst)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectionMode === QuizSelectionMode.UnseenFirst
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>جدیدها در اولویت</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode(QuizSelectionMode.SmartReview)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectionMode === QuizSelectionMode.SmartReview
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>مرور هوشمند</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode(QuizSelectionMode.ReviewMistakes)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectionMode === QuizSelectionMode.ReviewMistakes
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>مرور اشتباهات</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="quiz-cat-filter"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  فیلتر دسته‌بندی سوال
+                </label>
+                <select
+                  id="quiz-cat-filter"
+                  value={selectedCategory}
+                  onChange={(e) => onChangeCategory(e.target.value as QuestionCategory | 'ALL')}
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                >
+                  <option value="ALL">همه دسته‌بندی‌ها ({formatPersianNumber(questions.length)})</option>
+                  {Object.values(QuestionCategory).map((cat) => {
+                    const count = questions.filter((q) => q.category === cat).length;
+                    return (
+                      <option key={cat} value={cat}>
+                        {cat} ({formatPersianNumber(count)})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="quiz-diff-filter"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  فیلتر سطح سختی
+                </label>
+                <select
+                  id="quiz-diff-filter"
+                  value={selectedDifficulty}
+                  onChange={(e) => onChangeDifficulty(e.target.value as DifficultyLevel | 'ALL')}
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                >
+                  <option value="ALL">همه سطوح سختی</option>
+                  {Object.values(DifficultyLevel).map((diff) => {
+                    const count = questions.filter((q) => q.difficulty === diff).length;
+                    return (
+                      <option key={diff} value={diff}>
+                        سطح {diff} ({formatPersianNumber(count)})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  تم ظاهری صفحه
+                </p>
+                <div
+                  className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit"
+                  role="group"
+                  aria-label="انتخاب تم ظاهری"
+                >
+                  {THEME_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeTheme(opt.id)}
+                      aria-pressed={theme === opt.id}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        theme === opt.id
+                          ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-sm'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {renderThemeIcon(opt.id)}
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  بازخورد صوتی پاسخ‌ها
+                </p>
+                <button
+                  type="button"
+                  onClick={handleToggleSound}
+                  aria-pressed={soundEnabled}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="w-4 h-4 text-[var(--success-ink)]" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {soundEnabled
+                      ? 'پخش صدای پاسخ صحیح و غلط فعال است'
+                      : 'پخش صدای پاسخ‌ها غیرفعال است'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {isEditingQuestion && currentQuestion && (
         <QuestionEditorModal

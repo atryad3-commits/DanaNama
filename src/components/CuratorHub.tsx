@@ -450,7 +450,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-8">
+    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
       {/* Editorial Hero Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden shadow-[var(--card-shadow)]">
         <div className="lg:col-span-7 p-6 md:p-8 flex flex-col justify-between">
@@ -1066,7 +1066,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
       {activeTab === 'manual' && (
         <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 shadow-[var(--card-shadow)]">
-          <form onSubmit={handleManualSubmit} className="space-y-5 max-w-3xl">
+          <form onSubmit={handleManualSubmit} className="space-y-5 max-w-5xl">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">

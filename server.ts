@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
@@ -1603,12 +1604,18 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        ws: {
+          server: httpServer,
+        },
         hmr: false,
+        watch: null,
       },
       appType: 'spa',
     });
@@ -1626,7 +1633,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`DanaNama server running on http://0.0.0.0:${PORT}`);
   });
 }
