@@ -6,6 +6,8 @@ import {
   QuestionCategory,
   QuestionOrigin,
 } from '../types/knowledge';
+import {normalizeDifficultyLevel} from './difficulty';
+import {sanitizeQuestionMedia} from './media';
 
 export function sanitizeHttpUrl(rawUrl: string | null | undefined): string | undefined {
   if (!rawUrl || typeof rawUrl !== 'string') return undefined;
@@ -180,10 +182,7 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
         ? (catCandidate as QuestionCategory)
         : QuestionCategory.ScienceTech;
 
-      const diffCandidate = String(obj.difficulty || '');
-      const difficulty = Object.values(DifficultyLevel).includes(diffCandidate as DifficultyLevel)
-        ? (diffCandidate as DifficultyLevel)
-        : DifficultyLevel.Medium;
+      const difficulty = normalizeDifficultyLevel(obj.difficulty, DifficultyLevel.Level5);
 
       mapped.push({
         category,
@@ -195,6 +194,14 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
         sourceUrl:
           typeof obj.sourceUrl === 'string' ? sanitizeHttpUrl(obj.sourceUrl) : undefined,
         difficulty,
+        media: sanitizeQuestionMedia(
+          obj.media ?? {
+            formulaLatex: obj.formulaLatex,
+            imageUrl: obj.imageUrl,
+            imageCaption: obj.imageCaption,
+            chart: obj.chart,
+          }
+        ),
         origin: QuestionOrigin.Import,
       });
     }
@@ -247,9 +254,7 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       : QuestionCategory.ScienceTech;
 
     const diffRaw = getCol(['difficulty', 'سطح'], 10).trim();
-    const difficulty = Object.values(DifficultyLevel).includes(diffRaw as DifficultyLevel)
-      ? (diffRaw as DifficultyLevel)
-      : DifficultyLevel.Medium;
+    const difficulty = normalizeDifficultyLevel(diffRaw, DifficultyLevel.Level5);
 
     mapped.push({
       category,

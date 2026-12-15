@@ -4,6 +4,7 @@ import {
   QuestionCategory,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {normalizeDifficultyLevel} from './difficulty';
 
 export interface DailyActivityPoint {
   dateKey: string;
@@ -109,7 +110,7 @@ export function computeKnowledgeAnalytics(
 
   const totalCount = questions.length || 1;
   const difficultyDistribution = Object.values(DifficultyLevel).map((difficulty) => {
-    const count = questions.filter((q) => q.difficulty === difficulty).length;
+    const count = questions.filter((q) => normalizeDifficultyLevel(q.difficulty) === difficulty).length;
     return {
       difficulty,
       count,

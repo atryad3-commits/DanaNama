@@ -51,7 +51,9 @@ export default function App() {
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [autoCurateBanner, setAutoCurateBanner] = useState<string | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isFocusMode, setIsFocusMode] = useState(false);
 
+  const hadNativeFullscreenRef = useRef(false);
   const autoCurateAttemptedRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
   const recentQuestionIdsRef = useRef<string[]>([]);
@@ -71,6 +73,57 @@ export default function App() {
     window.addEventListener('keydown', onGlobalKeyDown);
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
   }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        hadNativeFullscreenRef.current = true;
+      } else if (hadNativeFullscreenRef.current) {
+        hadNativeFullscreenRef.current = false;
+        setIsFocusMode(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const enterFocusMode = useCallback(async () => {
+    setActiveView('quiz');
+    setIsFocusMode(true);
+    try {
+      if (typeof document !== 'undefined' && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      // Fullscreen API may be blocked in embedded frames; viewport focus mode still applies cleanly.
+    }
+  }, []);
+
+  const exitFocusMode = useCallback(async () => {
+    setIsFocusMode(false);
+    hadNativeFullscreenRef.current = false;
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        await document.exitFullscreen?.();
+      }
+    } catch {
+      // Ignore fullscreen exit errors
+    }
+  }, []);
+
+  const toggleFocusMode = useCallback(() => {
+    if (isFocusMode) {
+      void exitFocusMode();
+    } else {
+      void enterFocusMode();
+    }
+  }, [isFocusMode, enterFocusMode, exitFocusMode]);
+
+  useEffect(() => {
+    if (activeView !== 'quiz' && isFocusMode) {
+      void exitFocusMode();
+    }
+  }, [activeView, isFocusMode, exitFocusMode]);
 
   const scheduleAutoNetworkSync = useCallback((enabled: boolean) => {
     if (!enabled || typeof navigator === 'undefined' || !navigator.onLine) return;
@@ -506,77 +559,81 @@ export default function App() {
     );
   }
 
+  const isQuizFocusActive = isFocusMode && activeView === 'quiz';
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
-        <div className="w-full px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
-          <button
-            type="button"
-            onClick={() => setActiveView('quiz')}
-            className="font-serif text-xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            دانانما
-          </button>
-
-          <nav
-            aria-label="ناوبری اصلی"
-            className="flex items-center gap-6 overflow-x-auto text-sm font-medium"
-          >
+      {/* Strict 3-Zone Top Bar Contract (hidden in distraction-free fullscreen focus mode) */}
+      {!isQuizFocusActive && (
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
+          <div className="w-full px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
             <button
               type="button"
               onClick={() => setActiveView('quiz')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                activeView === 'quiz'
-                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+              className="font-serif text-xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              آزمون تصادفی
+              دانانما
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('catalog')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                activeView === 'catalog'
-                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              دسته‌بندی‌ها
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('curate')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                activeView === 'curate'
-                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              ارتقای بانک
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('backup')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                activeView === 'backup'
-                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              شبکه و پشتیبان
-            </button>
-          </nav>
 
-          <div className="shrink-0">
-            <PWAInstallButton onInstalledFallbackClick={() => setActiveView('curate')} />
+            <nav
+              aria-label="ناوبری اصلی"
+              className="flex items-center gap-6 overflow-x-auto text-sm font-medium"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveView('quiz')}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'quiz'
+                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                آزمون تصادفی
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('catalog')}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'catalog'
+                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                دسته‌بندی‌ها
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('curate')}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'curate'
+                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                ارتقای بانک
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('backup')}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'backup'
+                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                شبکه و پشتیبان
+              </button>
+            </nav>
+
+            <div className="shrink-0">
+              <PWAInstallButton onInstalledFallbackClick={() => setActiveView('curate')} />
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
-      {autoCurateBanner && (
+      {!isQuizFocusActive && autoCurateBanner && (
         <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 sm:px-6 lg:px-10 py-2.5">
           <div className="w-full flex items-center justify-between gap-4 text-xs text-[var(--text-primary)]">
             <span>{autoCurateBanner}</span>
@@ -592,7 +649,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1">
+      <main className={isQuizFocusActive ? 'flex-1 flex flex-col justify-center' : 'flex-1'}>
         {activeView === 'quiz' && (
           <QuizStage
             questions={questions}
@@ -604,6 +661,9 @@ export default function App() {
             selectionMode={selectionMode}
             fallbackNotice={fallbackNotice}
             theme={theme}
+            isFocusMode={isQuizFocusActive}
+            onToggleFocusMode={toggleFocusMode}
+            onExitFocusMode={() => void exitFocusMode()}
             onChangeTheme={setTheme}
             onChangeCategories={handleChangeCategories}
             onChangeDifficulty={handleChangeDifficulty}
@@ -654,14 +714,16 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[var(--border-hairline)] py-5 px-4 sm:px-6 lg:px-10 text-xs text-[var(--text-muted)]">
-        <div className="w-full flex flex-wrap items-center justify-between gap-4">
-          <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
-          <span className="tabular-nums">
-            دیتابیس نسخه {formatPersianNumber(meta.schemaVersion)} ({formatPersianNumber(questions.length)} پرسش فعال)
-          </span>
-        </div>
-      </footer>
+      {!isQuizFocusActive && (
+        <footer className="border-t border-[var(--border-hairline)] py-5 px-4 sm:px-6 lg:px-10 text-xs text-[var(--text-muted)]">
+          <div className="w-full flex flex-wrap items-center justify-between gap-4">
+            <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
+            <span className="tabular-nums">
+              دیتابیس نسخه {formatPersianNumber(meta.schemaVersion)} ({formatPersianNumber(questions.length)} پرسش فعال)
+            </span>
+          </div>
+        </footer>
+      )}
 
       {isCommandPaletteOpen && (
         <CommandPaletteModal
@@ -675,7 +737,7 @@ export default function App() {
         />
       )}
 
-      <OfflineIndicator />
+      {!isQuizFocusActive && <OfflineIndicator />}
     </div>
     </MotionConfig>
   );

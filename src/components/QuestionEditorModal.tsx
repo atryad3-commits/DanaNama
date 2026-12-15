@@ -6,8 +6,13 @@ import {
   DifficultyLevel,
   KnowledgeQuestion,
   QuestionCategory,
+  QuestionMedia,
 } from '../types/knowledge';
+import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber, sanitizeHttpUrl} from '../utils/importExport';
+import {sanitizeQuestionMedia} from '../utils/media';
+import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionMediaEditor} from './QuestionMediaEditor';
 
 interface QuestionEditorModalProps {
   question: KnowledgeQuestion;
@@ -44,6 +49,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   const [explanation, setExplanation] = useState(question.explanation);
   const [sourceName, setSourceName] = useState(question.sourceName);
   const [sourceUrl, setSourceUrl] = useState(question.sourceUrl ?? '');
+  const [media, setMedia] = useState<QuestionMedia | undefined>(question.media);
   const [recalculatePast, setRecalculatePast] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -148,6 +154,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
           explanation: explanation.trim() || 'توضیح اصلاح‌شده توسط کاربر.',
           sourceName: sourceName.trim() || 'اصلاح‌شده توسط کاربر',
           sourceUrl: safeUrl,
+          media: sanitizeQuestionMedia(media),
         },
         recalculatePast
       );
@@ -170,7 +177,8 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         initial={{opacity: 0, y: 8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.16}}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
+        data-difficulty-level={getDifficultyMeta(difficulty).level}
+        className="diff-card-accent w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
           <h3
@@ -290,17 +298,25 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                سطح سختی
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  سطح سختی (۱ تا ۱۰)
+                </label>
+                <DifficultyBadge
+                  difficulty={difficulty}
+                  showPoints={true}
+                  showMeter={true}
+                  compact={true}
+                />
+              </div>
               <select
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
                 className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
               >
-                {Object.values(DifficultyLevel).map((d) => (
-                  <option key={d} value={d}>
-                    {d}
+                {DIFFICULTY_LEVELS.map((d) => (
+                  <option key={d.level} value={d.value}>
+                    {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
                   </option>
                 ))}
               </select>
@@ -359,6 +375,8 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] leading-relaxed"
             />
           </div>
+
+          <QuestionMediaEditor value={media} onChange={setMedia} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

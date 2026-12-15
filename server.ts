@@ -37,7 +37,50 @@ const CATEGORIES = [
   'ایران‌شناسی و تمدن ایرانی',
 ] as const;
 
-const DIFFICULTIES = ['آسان', 'متوسط', 'دشوار'] as const;
+const DIFFICULTIES = [
+  'سطح ۱',
+  'سطح ۲',
+  'سطح ۳',
+  'سطح ۴',
+  'سطح ۵',
+  'سطح ۶',
+  'سطح ۷',
+  'سطح ۸',
+  'سطح ۹',
+  'سطح ۱۰',
+] as const;
+
+function normalizeServerSideDifficulty(raw: unknown, fallback = 'سطح ۵'): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const idx = Math.min(10, Math.max(1, Math.round(raw))) - 1;
+    return DIFFICULTIES[idx];
+  }
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (DIFFICULTIES.includes(trimmed as (typeof DIFFICULTIES)[number])) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'آسان' || lower === 'easy') return 'سطح ۲';
+  if (lower === 'متوسط' || lower === 'medium') return 'سطح ۵';
+  if (lower === 'دشوار' || lower === 'سخت' || lower === 'hard') return 'سطح ۸';
+  const ascii = lower.replace(/[۰-۹٠-٩]/g, (c) => {
+    const persian = '۰۱۲۳۴۵۶۷۸۹';
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    const pIdx = persian.indexOf(c);
+    if (pIdx !== -1) return String(pIdx);
+    const aIdx = arabic.indexOf(c);
+    if (aIdx !== -1) return String(aIdx);
+    return c;
+  });
+  const m = ascii.match(/\b(10|[1-9])\b/);
+  if (m) return DIFFICULTIES[Number(m[1]) - 1];
+  return fallback;
+}
+
+function getDifficultyTierNumber(diff: string): number {
+  const norm = normalizeServerSideDifficulty(diff);
+  const idx = DIFFICULTIES.indexOf(norm as (typeof DIFFICULTIES)[number]);
+  return idx >= 0 ? idx + 1 : 5;
+}
 
 interface CuratedQuestionOut {
   category: string;
@@ -220,11 +263,11 @@ function normalizeModelQuestions(
         ? requestedCategory
         : CATEGORIES[1];
 
-    const diff = DIFFICULTIES.includes(q.difficulty as (typeof DIFFICULTIES)[number])
-      ? String(q.difficulty)
-      : requestedDifficulty !== 'ALL' && DIFFICULTIES.includes(requestedDifficulty as (typeof DIFFICULTIES)[number])
-        ? requestedDifficulty
-        : 'متوسط';
+    const fallbackDiff =
+      requestedDifficulty !== 'ALL'
+        ? normalizeServerSideDifficulty(requestedDifficulty)
+        : 'سطح ۵';
+    const diff = normalizeServerSideDifficulty(q.difficulty, fallbackDiff);
 
     const srcUrl =
       sanitizeServerHttpUrl(q.sourceUrl) ?? sanitizeServerHttpUrl(fallbackSources[0]?.uri);
@@ -268,8 +311,8 @@ async function curateWithGeminiHydrogenSearchSingle(params: {
 
   const diffClause =
     params.difficulty !== 'ALL'
-      ? `تمامی سوالات باید در سطح سختی «${params.difficulty}» طراحی شوند.`
-      : 'سوالات را در سطوح متنوع آسان، متوسط و دشوار طراحی کن.';
+      ? `تمامی سوالات باید در سطح سختی «${normalizeServerSideDifficulty(params.difficulty)}» (از مقیاس ۱ تا ۱۰) طراحی شوند.`
+      : 'سوالات را در سطوح متنوع از ۱ تا ۱۰ («سطح ۱» بسیار ساده تا «سطح ۱۰» فوق‌تخصصی) طراحی و دسته‌بندی کن.';
 
   const topicClause = params.topic?.trim()
     ? `با تمرکز بر محور: «${params.topic.trim()}»`
@@ -295,7 +338,7 @@ ${diffClause}${angleClause}
       "explanation": "توضیح دانشنامه‌ای کوتاه در ۲ جمله",
       "sourceName": "نام منبع معتبر",
       "sourceUrl": "آدرس اینترنتی منبع",
-      "difficulty": "یکی از: آسان | متوسط | دشوار"
+      "difficulty": "یکی از ۱۰ سطح: سطح ۱ | سطح ۲ | سطح ۳ | سطح ۴ | سطح ۵ | سطح ۶ | سطح ۷ | سطح ۸ | سطح ۹ | سطح ۱۰"
     }
   ]
 }
@@ -403,8 +446,8 @@ async function curateWithGeminiFlashLiteSingle(params: {
 
   const diffClause =
     params.difficulty !== 'ALL'
-      ? `سطح سختی همه سوالات حتماً «${params.difficulty}» باشد.`
-      : 'سوالات شامل ترکیبی از سطوح آسان، متوسط و دشوار باشند.';
+      ? `سطح سختی همه سوالات حتماً «${normalizeServerSideDifficulty(params.difficulty)}» (از مقیاس ۱ تا ۱۰) باشد.`
+      : 'سوالات در مقیاس ۱۰ سطحی سختی («سطح ۱» بسیار ساده تا «سطح ۱۰» فوق‌تخصصی) دسته‌بندی شوند و تنوع سطح داشته باشند.';
 
   const topicClause = params.topic?.trim() ? `با محوریت «${params.topic.trim()}»` : '';
   const angleClause = params.angleHint ? `\n${params.angleHint}` : '';
@@ -421,6 +464,7 @@ async function curateWithGeminiFlashLiteSingle(params: {
     model: 'gemini-3.5-flash-lite',
     contents: `دقیقاً ${params.count} سوال چهارگزینه‌ای دقیق، مستند و جذاب اطلاعات عمومی به فارسی برای دسته «${targetCategory}» ${topicClause} بساز.
 ${diffClause}${angleClause}
+مقدار difficulty برای هر سوال باید دقیقاً یکی از «سطح ۱» تا «سطح ۱۰» باشد.
 هر سوال ۴ گزینه متمایز، یک پاسخ صحیح قطعی (correctIndex بین 0 تا 3 با پراکندگی تصادفی بین 0، 1، 2 و 3)، توضیح دانشنامه‌ای کوتاه و نام منبع معتبر علمی/تاریخی داشته باشد.${contextBlock}${excludeSection}`,
     config: {
       systemInstruction:
@@ -812,12 +856,13 @@ function buildDirectWikipediaQuestions(
       curatedBy: 'ویکی‌پدیا فارسی (مستقیم بدون مصرف سهمیه AI)',
       difficulty:
         params.difficulty !== 'ALL'
-          ? params.difficulty
-          : target.extract.length > 300
-            ? 'دشوار'
-            : target.extract.length > 180
-              ? 'متوسط'
-              : 'آسان',
+          ? normalizeServerSideDifficulty(params.difficulty)
+          : DIFFICULTIES[
+              Math.min(
+                9,
+                Math.max(0, Math.floor((target.extract.length - 100) / 48) + (i % 2))
+              )
+            ],
     });
   }
 
@@ -923,9 +968,9 @@ function decodeHtmlEntities(str: string): string {
 
 function mapTriviaDifficulty(diff: string): string {
   const d = diff.toLowerCase();
-  if (d === 'easy') return 'آسان';
-  if (d === 'hard') return 'دشوار';
-  return 'متوسط';
+  if (d === 'easy') return randomInt(0, 2) === 0 ? 'سطح ۲' : 'سطح ۳';
+  if (d === 'hard') return randomInt(0, 2) === 0 ? 'سطح ۸' : 'سطح ۹';
+  return randomInt(0, 2) === 0 ? 'سطح ۵' : 'سطح ۶';
 }
 
 function mapTriviaCategory(cat: string): string {
@@ -1011,14 +1056,15 @@ async function curateFromGlobalTrivia(params: {
   preferPersianOnly?: boolean;
 }) {
   const fetchAmount = Math.min(30, Math.max(params.count, 10));
+  const diffTier = params.difficulty !== 'ALL' ? getDifficultyTierNumber(params.difficulty) : null;
   const diffQuery =
-    params.difficulty === 'آسان'
-      ? '&difficulties=easy'
-      : params.difficulty === 'متوسط'
-        ? '&difficulties=medium'
-        : params.difficulty === 'دشوار'
-          ? '&difficulties=hard'
-          : '';
+    diffTier === null
+      ? ''
+      : diffTier <= 3
+        ? '&difficulties=easy'
+        : diffTier <= 7
+          ? '&difficulties=medium'
+          : '&difficulties=hard';
   const triviaCatQuery = getTriviaApiCategoryParam(params.category);
 
   const rawItems: Array<{
@@ -1064,13 +1110,13 @@ async function curateFromGlobalTrivia(params: {
 
   if (rawItems.length < params.count) {
     const otdbDiff =
-      params.difficulty === 'آسان'
-        ? '&difficulty=easy'
-        : params.difficulty === 'متوسط'
-          ? '&difficulty=medium'
-          : params.difficulty === 'دشوار'
-            ? '&difficulty=hard'
-            : '';
+      diffTier === null
+        ? ''
+        : diffTier <= 3
+          ? '&difficulty=easy'
+          : diffTier <= 7
+            ? '&difficulty=medium'
+            : '&difficulty=hard';
     const otdbCat = getOpenTdbCategoryParam(params.category);
     const otdbJson = await fetchJsonWithTimeout<{
       results?: Array<{
@@ -1170,7 +1216,10 @@ async function curateFromGlobalTrivia(params: {
       sourceName: item.sourceName,
       sourceUrl: item.sourceUrl,
       curatedBy: `${item.sourceName} (متن اصلی)`,
-      difficulty: params.difficulty !== 'ALL' ? params.difficulty : item.difficulty,
+      difficulty:
+        params.difficulty !== 'ALL'
+          ? normalizeServerSideDifficulty(params.difficulty)
+          : item.difficulty,
     };
   });
 

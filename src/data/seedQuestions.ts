@@ -10,7 +10,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'دانشگاه قرویین در شهر فاس مراکش در سال ۸۵۹ میلادی توسط فاطمه فهری بنیان‌گذاری شد و یونسکو آن را قدیمی‌ترین موسسه آموزش عالی پیوسته در جهان می‌داند.',
     sourceName: 'UNESCO World Heritage Centre',
     sourceUrl: 'https://whc.unesco.org/en/list/170',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -21,7 +21,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'جاده ابریشم از دوران سلسله هان (سده دوم پیش از میلاد) چین و آسیای شرقی را از مسیر ایران و آسیای مرکزی به مدیترانه و روم متصل می‌کرد.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/topic/Silk-Road-trade-route',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -32,7 +32,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'استوانه کورش در سال ۱۸۷۹ میلادی در جریان کاوش‌های هرمزد رسام در نیایشگاه اساگیله در شهر باستانی بابل (عراق امروزی) به دست آمد.',
     sourceName: 'The British Museum',
     sourceUrl: 'https://www.britishmuseum.org/collection/object/W_1880-0617-1941',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level5,
     origin: QuestionOrigin.Seed,
   },
 
@@ -45,7 +45,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'جیوه (Hg) تنها فلزی است که در دمای استاندارد اتاق مایع است؛ برم نیز در دمای اتاق مایع است اما نافلز است و نقطه ذوب گالیم حدود ۲۹٫۸ درجه سانتی‌گراد است.',
     sourceName: 'Royal Society of Chemistry',
     sourceUrl: 'https://www.rsc.org/periodic-table/element/80/mercury',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -56,7 +56,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'آدا لاولیس در سال ۱۸۴۳ یادداشت‌های مشهور خود را بر طراحی ماشین تحلیلی چارلز ببیج نوشت که شامل نخستین الگوریتم منتشرشده برای اجرا توسط ماشین بود.',
     sourceName: 'Computer History Museum',
     sourceUrl: 'https://www.computerhistory.org/babbage/adalovelace/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level5,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -72,7 +72,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'اینشتین در سال ۱۹۰۵ نشان داد نور به‌صورت بسته‌های انرژی کوانتومی (فوتون) عمل می‌کند و اگر بسامد نور از آستانه مشخصی بالاتر باشد، الکترون‌ها را از سطح فلز جدا می‌کند.',
     sourceName: 'NobelPrize.org',
     sourceUrl: 'https://www.nobelprize.org/prizes/physics/1921/einstein/facts/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level8,
     origin: QuestionOrigin.Seed,
   },
 
@@ -85,7 +85,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'تنگه برینگ با عرض حدود ۸۵ کیلومتر، شرقی‌ترین نقطه روسیه (دژنف) را از غربی‌ترین نقطه آلاسکا (پرنس ولز) جدا کرده و اقیانوس آرام را به منجمد شمالی متصل می‌کند.',
     sourceName: 'National Geographic Society',
     sourceUrl: 'https://education.nationalgeographic.org/resource/bering-strait/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level3,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -96,7 +96,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'رشته‌کوه آند با طولی حدود ۷٬۰۰۰ کیلومتر در امتداد ساحل غربی آمریکای جنوبی، طولانی‌ترین رشته‌کوه قاره‌ای روی زمین است.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/place/Andes-Mountains',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -107,7 +107,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'بر پایه داده‌های جغرافیایی، کانادا میزبان بیش از ۶۰ درصد از تمام دریاچه‌های طبیعی جهان (بیش از ۸۷۹ هزار دریاچه با مساحت قابل توجه) است.',
     sourceName: 'Natural Resources Canada',
     sourceUrl: 'https://natural-resources.canada.ca/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
 
@@ -120,7 +120,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'فردوسی خود در ابیات پایانی شاهنامه اشاره می‌کند که سی سال برای نظم این اثر سترگ رنج برده و آن را در حدود سال ۴۰۰ هجری قمری به پایان رسانده است.',
     sourceName: 'Encyclopaedia Iranica',
     sourceUrl: 'https://www.iranicaonline.org/articles/ferdowsi-i',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level3,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -131,7 +131,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'ون‌گوگ این اثر را در ژوئن ۱۸۸۹ از نمای پنجره اتاقش در آسایشگاه سن-پل-دو-موزول در شهر سن-رمی-دو-پرووانس خلق کرد.',
     sourceName: 'Museum of Modern Art (MoMA)',
     sourceUrl: 'https://www.moma.org/collection/works/79802',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level7,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -142,7 +142,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'شاعر و مقاله‌نویس فرانسوی «سولی پرودوم» در سال ۱۹۰۱ به‌عنوان نخستین برنده تاریخ جایزه نوبل ادبیات معرفی شد.',
     sourceName: 'NobelPrize.org',
     sourceUrl: 'https://www.nobelprize.org/prizes/literature/1901/prudhomme/facts/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level10,
     origin: QuestionOrigin.Seed,
   },
 
@@ -155,7 +155,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'بر اساس به‌روزرسانی‌های رصدی اتحادیه بین‌المللی نجوم، زحل با بیش از ۱۴۵ قمر تاییدشده، رکورددار تعداد قمرها در منظومه شمسی است.',
     sourceName: 'NASA Solar System Exploration',
     sourceUrl: 'https://science.nasa.gov/saturn/moons/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -166,7 +166,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'با سرعت نور (حدود ۳۰۰ هزار کیلومتر بر ثانیه) و فاصله یک واحد نجومی، پرتوهای خورشید حدود ۴۹۹ ثانیه یعنی ۸ دقیقه و ۱۹ ثانیه بعد به زمین می‌رسند.',
     sourceName: 'NASA Space Place',
     sourceUrl: 'https://spaceplace.nasa.gov/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -177,7 +177,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'فضاپیمای وویجر ۱ که در سال ۱۹۷۷ پرتاب شد، در سال ۲۰۱۲ از هلیوپاز عبور کرد و اکنون دورترین جرم ساخت دست بشر از زمین است.',
     sourceName: 'NASA Jet Propulsion Laboratory',
     sourceUrl: 'https://voyager.jpl.nasa.gov/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
 
@@ -190,7 +190,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'پژوهش‌های اقیانوس‌شناسی نشان می‌دهد دست‌کم ۵۰ تا ۸۰ درصد اکسیژن اتمسفر زمین توسط فیتوپلانکتون‌ها، کتانجک‌ها و باکتری‌های فتوسنتزکننده دریایی تولید می‌شود.',
     sourceName: 'NOAA Ocean Service',
     sourceUrl: 'https://oceanservice.noaa.gov/facts/ocean-oxygen.html',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -201,7 +201,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'اختاپوس یک نرم‌تن سرپا است؛ دو قلب آن خون را به آبشش‌ها می‌فرستند، قلب سوم به بدن پمپاژ می‌کند و خونش به‌جای آهن حاوی مس است.',
     sourceName: 'Smithsonian Ocean Portal',
     sourceUrl: 'https://ocean.si.edu/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level7,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -212,7 +212,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'مینای دندان عمدتاً از بلورهای هیدروکسی‌آپاتیت ساخته شده و سخت‌ترین بافت زیستی در بدن انسان به شمار می‌رود.',
     sourceName: 'National Institute of Dental Research',
     sourceUrl: 'https://www.nidcr.nih.gov/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
 
@@ -225,7 +225,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'اسکناس کاغذی با نام «جیائوزی» نخستین بار در سده یازدهم میلادی در ایالت سیچوان چین و در دوران دودمان سونگ به عنوان پول رسمی منتشر شد.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/money/paper-money',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -236,7 +236,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'ضریب جینی عددی بین صفر (برابری کامل) تا یک یا صد (نابرابری مطلق) است که توسط کورادو جینی برای اندازه‌گیری تمرکز درآمد معرفی شد.',
     sourceName: 'World Bank Data',
     sourceUrl: 'https://data.worldbank.org/indicator/SI.POV.GINI',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -247,7 +247,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'شرکت هند شرقی هلند (VOC) نخستین شرکت سهامی عامی بود که سهام و اوراق قرضه قابل دادوستد خود را در بورس آمستردام عرضه کرد.',
     sourceName: 'Rijksmuseum / Dutch Archive',
     sourceUrl: 'https://www.britannica.com/topic/Dutch-East-India-Company',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level9,
     origin: QuestionOrigin.Seed,
   },
 
@@ -260,7 +260,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'نخستین المپیک دوران مدرن با ابتکار پییر دو کوبرتن و با حضور ورزشکارانی از ۱۴ کشور در آوریل ۱۸۹۶ در شهر آتن یونان برگزار گردید.',
     sourceName: 'International Olympic Committee',
     sourceUrl: 'https://olympics.com/en/olympic-games/athens-1896',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -271,7 +271,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'در المپیک ۱۹۰۸ لندن، مسیر مسابقه از قلعه ویندزور تا برابر جایگاه سلطنتی در استادیوم وایت‌سیتی دقیقاً ۲۶ مایل و ۳۸۵ یارد (۴۲٫۱۹۵ کیلومتر) تنظیم شد و بعداً استاندارد جهانی گردید.',
     sourceName: 'World Athletics',
     sourceUrl: 'https://worldathletics.org/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level8,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -287,7 +287,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'پنج حلقه (آبی، زرد، سیاه، سبز و قرمز روی زمینه سفید) نماد پیوند پنج قاره جهان است و دست‌کم یکی از این رنگ‌ها در پرچم همه کشورها وجود داشت.',
     sourceName: 'Olympic Museum',
     sourceUrl: 'https://olympics.com/ioc/olympic-rings',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
 
@@ -300,7 +300,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'هوای خشک اتمسفر زمین حدود ۷۸٫۰۸ درصد نیتروژن (N₂)، ۲۰٫۹۵ درصد اکسیژن و حدود ۰٫۹۳ درصد آرگون دارد.',
     sourceName: 'NASA Earth Fact Sheet',
     sourceUrl: 'https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -311,7 +311,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'نماد طلا (Au) از واژه لاتین Aurum به معنای «درخشش سپیده‌دم» گرفته شده است و عدد اتمی آن ۷۹ است.',
     sourceName: 'Royal Society of Chemistry',
     sourceUrl: 'https://www.rsc.org/periodic-table/element/79/gold',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -322,7 +322,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'دمای صفر مطلق دقیقاً برابر ۲۷۳٫۱۵− درجه سلسیوس (معادل ۴۵۹٫۶۷− درجه فارنهایت) تعریف شده است.',
     sourceName: 'NIST Reference',
     sourceUrl: 'https://www.nist.gov/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level7,
     origin: QuestionOrigin.Seed,
   },
 
@@ -335,7 +335,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'پرتو فرابنفش B خورشید پیش‌سازهای کلسترولی پوست را به ویتامین D3 تبدیل می‌کند که برای جذب کلسیم و سلامت استخوان‌ها ضروری است.',
     sourceName: 'World Health Organization',
     sourceUrl: 'https://www.who.int/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -346,7 +346,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'فلمینگ متوجه شد کپک Penicillium notatum که اتفاقی در ظرف کشت باکتری رشد کرده بود، باکتری‌های استافیلوکوک اطراف خود را نابود می‌کند.',
     sourceName: 'NobelPrize.org',
     sourceUrl: 'https://www.nobelprize.org/prizes/medicine/1945/fleming/facts/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -357,7 +357,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'کبد بزرگ‌ترین غده داخلی بدن است که بیش از ۵۰۰ کارکرد حیاتی از جمله ساخت صفرا، سوخت‌وساز کربوهیدرات‌ها و تصفیه خون را انجام می‌دهد.',
     sourceName: 'Johns Hopkins Medicine',
     sourceUrl: 'https://www.hopkinsmedicine.org/health/conditions-and-diseases/liver-anatomy-and-functions',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level3,
     origin: QuestionOrigin.Seed,
   },
 
@@ -370,7 +370,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'عدد ۲ تنها بر ۱ و خودش بخش‌پذیر است و تمام اعداد زوج بزرگ‌تر از ۲ دست‌کم بر ۲ نیز بخش‌پذیرند؛ بنابراین مرکب‌اند.',
     sourceName: 'Wolfram MathWorld',
     sourceUrl: 'https://mathworld.wolfram.com/PrimeNumber.html',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -381,7 +381,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'دنباله با جمع دو جمله پیشین پیش می‌رود: ۱، ۱، ۲، ۳، ۵، ۸، ۱۳، ۲۱، ۳۴ و دهمین جمله ۵۵ است.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/science/Fibonacci-number',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level5,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -392,7 +392,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'کورت گودل منطق‌دان اتریشی در سال ۱۹۳۱ با دو قضیه ناتمامیت خود بنیان‌های منطق ریاضی و برنامه هیلبرت را دگرگون کرد.',
     sourceName: 'Stanford Encyclopedia of Philosophy',
     sourceUrl: 'https://plato.stanford.edu/entries/goedel-incompleteness/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level10,
     origin: QuestionOrigin.Seed,
   },
 
@@ -405,7 +405,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'تیم برنرز لی پژوهشگر بریتانیایی در سازمان سرن (CERN) سوئیس وب جهان‌گستر را ابداع کرد و نخستین وب‌سایت دنیا را راه‌اندازی نمود.',
     sourceName: 'CERN Archive',
     sourceUrl: 'https://home.cern/science/computing/birth-web',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -416,7 +416,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'پژوهشگران گوگل در سال ۲۰۱۷ معماری ترنسفورمر مبتنی بر مکانیسم خودتوجهی (Self-Attention) را منتشر کردند که تحول بزرگی در پردازش زبان و هوش مصنوعی ایجاد کرد.',
     sourceName: 'arXiv / Google Research',
     sourceUrl: 'https://arxiv.org/abs/1706.03762',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -432,7 +432,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'گوردون مور هم‌بنیان‌گذار اینتل پیش‌بینی کرد چگالی ترانزیستورها روی مدار مجتمع تقریباً هر ۱۸ تا ۲۴ ماه دو برابر می‌شود.',
     sourceName: 'Computer History Museum',
     sourceUrl: 'https://www.computerhistory.org/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level7,
     origin: QuestionOrigin.Seed,
   },
 
@@ -445,7 +445,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'فیلم «جدایی نادر از سیمین» به کارگردانی اصغر فرهادی در هشتادوچهارمین دوره جوایز اسکار نخستین اسکار تاریخ سینمای ایران را به دست آورد.',
     sourceName: 'Academy of Motion Picture Arts and Sciences',
     sourceUrl: 'https://www.oscars.org/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -456,7 +456,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'بتهوون سمفونی شماره ۹ خود را در سال ۱۸۲۴ در حالی که تقریباً شنوایی‌اش را از دست داده بود، بر پایه شعر «سرود شادی» شیلر تکمیل و اجرا کرد.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/topic/Symphony-No-9-in-D-Minor',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level4,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -467,7 +467,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'تار از مهم‌ترین سازهای زهی-مضرابی موسیقی دستگاهی ایران است که کاسه‌ای دوقلو (خربزه و نقاره) از چوب توت با پوست بره روی صفحه دارد.',
     sourceName: 'UNESCO Intangible Cultural Heritage',
     sourceUrl: 'https://ich.unesco.org/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level5,
     origin: QuestionOrigin.Seed,
   },
 
@@ -480,7 +480,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'مجموعه کاخ‌های تخت جمشید (پارسه) که ساخت آن در دوران داریوش بزرگ آغاز شد، در سال ۱۹۷۹ از نخستین آثار ایرانی ثبت‌شده در فهرست میراث جهانی یونسکو بود.',
     sourceName: 'UNESCO World Heritage Centre',
     sourceUrl: 'https://whc.unesco.org/en/list/114',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level1,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -491,7 +491,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'گنبد سلطانیه بین سال‌های ۱۳۰۲ تا ۱۳۱۲ میلادی به فرمان اولجایتو در پایتخت ایلخانیان و با معماری دوجداره فیروزه‌ای‌رنگ ساخته شد.',
     sourceName: 'UNESCO World Heritage Centre',
     sourceUrl: 'https://whc.unesco.org/en/list/1188',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level6,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -502,7 +502,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'پارتنون در سده پنجم پیش از میلاد با ستون‌های پرصلابت و ساده سبک دوریسی (Doric) همراه با جزئیاتی از سبک ایونیک ساخته شد.',
     sourceName: 'Encyclopaedia Britannica',
     sourceUrl: 'https://www.britannica.com/topic/Parthenon',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level9,
     origin: QuestionOrigin.Seed,
   },
 
@@ -515,7 +515,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'رنه دکارت در کتاب «گفتار در روش» و «تاملات در فلسفه اولی» نشان داد حتی اگر در همه چیز شک کنیم، خودِ عمل شک کردن و اندیشیدن وجود اندیشنده را اثبات می‌کند.',
     sourceName: 'Stanford Encyclopedia of Philosophy',
     sourceUrl: 'https://plato.stanford.edu/entries/descartes/',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level3,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -526,7 +526,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'افلاطون در کتاب هفتم «جمهور» از زبان سقراط تمثیل زندانیان غار و سایه‌ها را برای توضیح سیر انسان از پندار به معرفت حقیقی روایت می‌کند.',
     sourceName: 'Stanford Encyclopedia of Philosophy',
     sourceUrl: 'https://plato.stanford.edu/entries/plato/',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level5,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -537,7 +537,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'صدرالدین محمد شیرازی ملقب به ملاصدرا در کتاب «اسفار اربعه» نظام فلسفی حکمت متعالیه را با تلفیق برهان، عرفان و وحی بنیان نهاد.',
     sourceName: 'Encyclopaedia Iranica',
     sourceUrl: 'https://www.iranicaonline.org/',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level8,
     origin: QuestionOrigin.Seed,
   },
 
@@ -550,7 +550,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'قنات یا کاریز از هزاران سال پیش در فلات ایران برای هدایت آب‌های زیرزمینی کوهپایه به دشت‌ها با کمترین تبخیر ابداع شد و ۱۱ قنات تاریخی ایران ثبت جهانی شده‌اند.',
     sourceName: 'UNESCO World Heritage Centre',
     sourceUrl: 'https://whc.unesco.org/en/list/1506',
-    difficulty: DifficultyLevel.Easy,
+    difficulty: DifficultyLevel.Level2,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -561,7 +561,7 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'آرامگاه حکیم عمر خیام نیشابوری با طراحی مدرن هوشنگ سیحون در باغی در نیشابور در کنار آرامگاه شیخ فریدالدین عطار قرار گرفته است.',
     sourceName: 'Encyclopaedia Iranica',
     sourceUrl: 'https://www.iranicaonline.org/articles/khayyam-omar',
-    difficulty: DifficultyLevel.Medium,
+    difficulty: DifficultyLevel.Level3,
     origin: QuestionOrigin.Seed,
   },
   {
@@ -577,7 +577,69 @@ export const SEED_QUESTIONS: NewQuestionInput[] = [
     explanation: 'سنگ‌نبشته بیستون به سه زبان پارسی باستان، ایلامی و اکدی (بابلی) نوشته شده و در سده نوزدهم کلید رمزگشایی خط میخی توسط هنری راولینسون بود.',
     sourceName: 'UNESCO World Heritage Centre',
     sourceUrl: 'https://whc.unesco.org/en/list/1222',
-    difficulty: DifficultyLevel.Hard,
+    difficulty: DifficultyLevel.Level8,
+    origin: QuestionOrigin.Seed,
+  },
+  {
+    category: QuestionCategory.MathLogic,
+    questionText: 'با توجه به نمودار سهمی مقابل، ریشه‌های حقیقی این تابع کدام‌اند؟',
+    options: ['$x = \\pm 2$', '$x = \\pm 4$', '$x = 0$ و $x = 4$', '$x = \\pm 1$'],
+    correctIndex: 0,
+    explanation: 'سهمی y = x² − 4 در نقاط x = −2 و x = +2 محور افقی (y = 0) را قطع می‌کند و راس آن در نقطه (0, −4) قرار دارد.',
+    sourceName: 'Wolfram MathWorld',
+    sourceUrl: 'https://mathworld.wolfram.com/Parabola.html',
+    difficulty: DifficultyLevel.Level3,
+    media: {
+      formulaLatex: 'f(x) = x^2 - 4',
+      chart: {
+        type: 'function',
+        title: 'نمودار تابع درجه دوم f(x)',
+        xLabel: 'x',
+        yLabel: 'f(x)',
+        expression: 'x^2 - 4',
+        xMin: -3.5,
+        xMax: 3.5,
+      },
+    },
+    origin: QuestionOrigin.Seed,
+  },
+  {
+    category: QuestionCategory.PhysicsChemistry,
+    questionText: 'بر اساس رابطه زیر در نسبیت خاص اینشتین، اگر جرم سکون ذره‌ای کوچک به انرژی تبدیل شود، کدام کمیت با توان دوم در محاسبه انرژی نقش دارد؟',
+    options: ['سرعت نور در خلأ ($c$)', 'جرم ذره ($m$)', 'ثابت پلانک ($h$)', 'شتاب گرانش ($g$)'],
+    correctIndex: 0,
+    explanation: 'در معادله هم‌ارزی جرم و انرژی $E = mc^2$، سرعت نور ($c \\approx 3 \\times 10^8\\,\\text{m/s}$) به توان دو می‌رسد که نشان می‌دهد مقدار بسیار کوچکی از جرم معادل انرژی عظیمی است.',
+    sourceName: 'NobelPrize.org',
+    sourceUrl: 'https://www.nobelprize.org/',
+    difficulty: DifficultyLevel.Level2,
+    media: {
+      formulaLatex: 'E = m c^2',
+    },
+    origin: QuestionOrigin.Seed,
+  },
+  {
+    category: QuestionCategory.Astronomy,
+    questionText: 'بر پایه نمودار مقایسه میانگین دمای سطحی سیاره‌های سنگی منظومه شمسی، کدام سیاره به‌دلیل اثر گلخانه‌ای شدید بیشترین دمای سطح را دارد؟',
+    options: ['ناهید (زهره)', 'عطارد', 'زمین', 'مریخ'],
+    correctIndex: 0,
+    explanation: 'هرچند عطارد به خورشید نزدیک‌تر است، اما جو بسیار متراکم کربن دی‌اکسید در سیاره ناهید دمای سطح آن را به حدود ۴۶۴ درجه سانتی‌گراد می‌رساند.',
+    sourceName: 'NASA Planetary Fact Sheet',
+    sourceUrl: 'https://nssdc.gsfc.nasa.gov/planetary/factsheet/',
+    difficulty: DifficultyLevel.Level5,
+    media: {
+      chart: {
+        type: 'bar',
+        title: 'مقایسه میانگین دمای سطح (درجه سانتی‌گراد)',
+        xLabel: 'سیاره',
+        yLabel: 'دما (°C)',
+        points: [
+          {label: 'عطارد', value: 167},
+          {label: 'ناهید', value: 464},
+          {label: 'زمین', value: 15},
+          {label: 'مریخ', value: -65},
+        ],
+      },
+    },
     origin: QuestionOrigin.Seed,
   },
 ];

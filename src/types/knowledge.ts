@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export enum QuestionCategory {
   History = 'تاریخ و تمدن',
@@ -20,9 +20,16 @@ export enum QuestionCategory {
 }
 
 export enum DifficultyLevel {
-  Easy = 'آسان',
-  Medium = 'متوسط',
-  Hard = 'دشوار',
+  Level1 = 'سطح ۱',
+  Level2 = 'سطح ۲',
+  Level3 = 'سطح ۳',
+  Level4 = 'سطح ۴',
+  Level5 = 'سطح ۵',
+  Level6 = 'سطح ۶',
+  Level7 = 'سطح ۷',
+  Level8 = 'سطح ۸',
+  Level9 = 'سطح ۹',
+  Level10 = 'سطح ۱۰',
 }
 
 export enum QuestionOrigin {
@@ -58,6 +65,31 @@ export interface AnswerRecord {
   deviceId?: string;
 }
 
+export type QuestionChartType = 'bar' | 'line' | 'pie' | 'function';
+
+export interface QuestionChartPoint {
+  label: string;
+  value: number;
+}
+
+export interface QuestionChartSpec {
+  type: QuestionChartType;
+  title?: string;
+  xLabel?: string;
+  yLabel?: string;
+  points?: QuestionChartPoint[];
+  expression?: string;
+  xMin?: number;
+  xMax?: number;
+}
+
+export interface QuestionMedia {
+  formulaLatex?: string;
+  imageUrl?: string;
+  imageCaption?: string;
+  chart?: QuestionChartSpec;
+}
+
 export interface KnowledgeQuestion {
   id: string;
   hash: string;
@@ -70,6 +102,7 @@ export interface KnowledgeQuestion {
   sourceUrl?: string;
   curatedBy?: string;
   difficulty: DifficultyLevel;
+  media?: QuestionMedia;
   shownCount: number;
   lastShownAt: string | null;
   answerHistory: AnswerRecord[];
@@ -91,6 +124,7 @@ export interface NewQuestionInput {
   sourceUrl?: string;
   curatedBy?: string;
   difficulty: DifficultyLevel;
+  media?: QuestionMedia;
   origin?: QuestionOrigin;
 }
 

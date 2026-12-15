@@ -14,7 +14,9 @@ import {
 import {motion} from 'motion/react';
 import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {DifficultyLevel, KnowledgeQuestion, QuestionCategory} from '../types/knowledge';
+import {getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber} from '../utils/importExport';
+import {DifficultyBadge} from './DifficultyBadge';
 
 interface CommandPaletteModalProps {
   questions: KnowledgeQuestion[];
@@ -230,19 +232,27 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   <button
                     key={q.id}
                     type="button"
+                    data-difficulty-level={getDifficultyMeta(q.difficulty).level}
                     onClick={() => {
                       onPracticeQuestion(q);
                       onClose();
                     }}
-                    className="w-full flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-right hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    className="diff-row-accent w-full flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-right hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {q.questionText}
                       </p>
-                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        {q.category} · سطح {q.difficulty} · {formatPersianNumber(q.shownCount)} نمایش
-                      </p>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-1 flex flex-wrap items-center gap-2">
+                        <span>{q.category}</span>
+                        <DifficultyBadge
+                          difficulty={q.difficulty}
+                          showPoints={true}
+                          showTierTitle={false}
+                          compact={true}
+                        />
+                        <span>{formatPersianNumber(q.shownCount)} نمایش</span>
+                      </div>
                     </div>
                     <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                   </button>

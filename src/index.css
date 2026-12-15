@@ -138,3 +138,162 @@ html[data-theme="dark"] {
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* 10-Level Difficulty Color Spectrum (Light & Paper themes) */
+[data-difficulty-level="1"] {
+  --diff-solid: #059669;
+  --diff-fg: #065F46;
+  --diff-bg: rgba(5, 150, 105, 0.12);
+  --diff-border: rgba(5, 150, 105, 0.36);
+}
+[data-difficulty-level="2"] {
+  --diff-solid: #16A34A;
+  --diff-fg: #166534;
+  --diff-bg: rgba(22, 163, 74, 0.12);
+  --diff-border: rgba(22, 163, 74, 0.36);
+}
+[data-difficulty-level="3"] {
+  --diff-solid: #65A30D;
+  --diff-fg: #3F6212;
+  --diff-bg: rgba(101, 163, 13, 0.13);
+  --diff-border: rgba(101, 163, 13, 0.38);
+}
+[data-difficulty-level="4"] {
+  --diff-solid: #CA8A04;
+  --diff-fg: #854D0E;
+  --diff-bg: rgba(202, 138, 4, 0.13);
+  --diff-border: rgba(202, 138, 4, 0.38);
+}
+[data-difficulty-level="5"] {
+  --diff-solid: #D97706;
+  --diff-fg: #92400E;
+  --diff-bg: rgba(217, 119, 6, 0.13);
+  --diff-border: rgba(217, 119, 6, 0.38);
+}
+[data-difficulty-level="6"] {
+  --diff-solid: #EA580C;
+  --diff-fg: #9A3412;
+  --diff-bg: rgba(234, 88, 12, 0.12);
+  --diff-border: rgba(234, 88, 12, 0.36);
+}
+[data-difficulty-level="7"] {
+  --diff-solid: #E11D48;
+  --diff-fg: #9F1239;
+  --diff-bg: rgba(225, 29, 72, 0.11);
+  --diff-border: rgba(225, 29, 72, 0.35);
+}
+[data-difficulty-level="8"] {
+  --diff-solid: #DC2626;
+  --diff-fg: #991B1B;
+  --diff-bg: rgba(220, 38, 38, 0.11);
+  --diff-border: rgba(220, 38, 38, 0.35);
+}
+[data-difficulty-level="9"] {
+  --diff-solid: #9333EA;
+  --diff-fg: #6B21A8;
+  --diff-bg: rgba(147, 51, 234, 0.11);
+  --diff-border: rgba(147, 51, 234, 0.35);
+}
+[data-difficulty-level="10"] {
+  --diff-solid: #4F46E5;
+  --diff-fg: #3730A3;
+  --diff-bg: rgba(79, 70, 229, 0.12);
+  --diff-border: rgba(79, 70, 229, 0.38);
+}
+
+/* Dark theme contrast-tuned 10-level difficulty palette */
+html.dark [data-difficulty-level="1"],
+html[data-theme="dark"] [data-difficulty-level="1"] {
+  --diff-solid: #34D399;
+  --diff-fg: #6EE7B7;
+  --diff-bg: rgba(16, 185, 129, 0.16);
+  --diff-border: rgba(52, 211, 153, 0.38);
+}
+html.dark [data-difficulty-level="2"],
+html[data-theme="dark"] [data-difficulty-level="2"] {
+  --diff-solid: #4ADE80;
+  --diff-fg: #86EFAC;
+  --diff-bg: rgba(34, 197, 94, 0.16);
+  --diff-border: rgba(74, 222, 128, 0.38);
+}
+html.dark [data-difficulty-level="3"],
+html[data-theme="dark"] [data-difficulty-level="3"] {
+  --diff-solid: #A3E635;
+  --diff-fg: #BEF264;
+  --diff-bg: rgba(132, 204, 22, 0.15);
+  --diff-border: rgba(163, 230, 53, 0.36);
+}
+html.dark [data-difficulty-level="4"],
+html[data-theme="dark"] [data-difficulty-level="4"] {
+  --diff-solid: #FACC15;
+  --diff-fg: #FDE047;
+  --diff-bg: rgba(234, 179, 8, 0.15);
+  --diff-border: rgba(250, 204, 21, 0.36);
+}
+html.dark [data-difficulty-level="5"],
+html[data-theme="dark"] [data-difficulty-level="5"] {
+  --diff-solid: #FBBF24;
+  --diff-fg: #FDE68A;
+  --diff-bg: rgba(245, 158, 11, 0.16);
+  --diff-border: rgba(251, 191, 36, 0.38);
+}
+html.dark [data-difficulty-level="6"],
+html[data-theme="dark"] [data-difficulty-level="6"] {
+  --diff-solid: #FB923C;
+  --diff-fg: #FDBA74;
+  --diff-bg: rgba(249, 115, 22, 0.16);
+  --diff-border: rgba(251, 146, 60, 0.38);
+}
+html.dark [data-difficulty-level="7"],
+html[data-theme="dark"] [data-difficulty-level="7"] {
+  --diff-solid: #FB7185;
+  --diff-fg: #FDA4AF;
+  --diff-bg: rgba(244, 63, 94, 0.16);
+  --diff-border: rgba(251, 113, 133, 0.38);
+}
+html.dark [data-difficulty-level="8"],
+html[data-theme="dark"] [data-difficulty-level="8"] {
+  --diff-solid: #F87171;
+  --diff-fg: #FCA5A5;
+  --diff-bg: rgba(239, 68, 68, 0.16);
+  --diff-border: rgba(248, 113, 113, 0.38);
+}
+html.dark [data-difficulty-level="9"],
+html[data-theme="dark"] [data-difficulty-level="9"] {
+  --diff-solid: #C084FC;
+  --diff-fg: #D8B4FE;
+  --diff-bg: rgba(168, 85, 247, 0.16);
+  --diff-border: rgba(192, 132, 252, 0.38);
+}
+html.dark [data-difficulty-level="10"],
+html[data-theme="dark"] [data-difficulty-level="10"] {
+  --diff-solid: #818CF8;
+  --diff-fg: #A5B4FC;
+  --diff-bg: rgba(99, 102, 241, 0.18);
+  --diff-border: rgba(129, 140, 248, 0.42);
+}
+
+.diff-badge {
+  color: var(--diff-fg);
+  background-color: var(--diff-bg);
+  border-color: var(--diff-border);
+}
+
+.diff-dot,
+.diff-bar {
+  background-color: var(--diff-solid);
+}
+
+.diff-card-accent {
+  border-inline-start-width: 4px;
+  border-inline-start-color: var(--diff-solid);
+}
+
+.diff-row-accent > td:first-child {
+  box-shadow: inset -4px 0 0 0 var(--diff-solid);
+}
+
+.diff-header-wash {
+  background: linear-gradient(to left, var(--diff-bg), transparent 72%);
+}
+

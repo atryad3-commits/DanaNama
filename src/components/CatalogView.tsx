@@ -22,11 +22,18 @@ import {
 } from '../types/knowledge';
 import {computeKnowledgeAnalytics} from '../utils/analytics';
 import {
+  DIFFICULTY_LEVELS,
+  getDifficultyMeta,
+  normalizeDifficultyLevel,
+} from '../utils/difficulty';
+import {
   formatPersianDate,
   formatPersianNumber,
   sanitizeHttpUrl,
 } from '../utils/importExport';
+import {DifficultyBadge} from './DifficultyBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
+import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
 interface CatalogViewProps {
   questions: KnowledgeQuestion[];
@@ -42,12 +49,6 @@ const ORIGIN_LABEL: Record<QuestionOrigin, string> = {
   [QuestionOrigin.AutoWeb]: 'گردآوری وب',
   [QuestionOrigin.Manual]: 'افزوده‌شده دستی',
   [QuestionOrigin.Import]: 'ورودی فایل',
-};
-
-const DIFFICULTY_DESC: Record<DifficultyLevel, string> = {
-  [DifficultyLevel.Easy]: 'اطلاعات پایه و عمومی پرکاربرد (+۱۰ امتیاز)',
-  [DifficultyLevel.Medium]: 'دانستنی‌های تحلیلی و موضوعات میانی (+۱۵ امتیاز)',
-  [DifficultyLevel.Hard]: 'پرسش‌های تخصصی و جزئیات دقیق (+۲۰ امتیاز)',
 };
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
@@ -94,8 +95,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, [questions]);
 
   const difficultySummaries = useMemo(() => {
-    return Object.values(DifficultyLevel).map((diff) => {
-      const items = questions.filter((q) => q.difficulty === diff);
+    return DIFFICULTY_LEVELS.map((diffMeta) => {
+      const items = questions.filter(
+        (q) => normalizeDifficultyLevel(q.difficulty) === diffMeta.value
+      );
       const unseen = items.filter((q) => q.shownCount === 0).length;
       const totalAnswers = items.reduce((acc, q) => acc + q.answerHistory.length, 0);
       const totalCorrect = items.reduce(
@@ -103,7 +106,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         0
       );
       const accuracy = totalAnswers > 0 ? Math.round((totalCorrect / totalAnswers) * 100) : null;
-      return {difficulty: diff, total: items.length, unseen, accuracy};
+      return {meta: diffMeta, difficulty: diffMeta.value, total: items.length, unseen, accuracy};
     });
   }, [questions]);
 
@@ -111,7 +114,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     const qLower = searchQuery.trim().toLowerCase();
     return questions.filter((q) => {
       if (categoryFilter !== 'ALL' && q.category !== categoryFilter) return false;
-      if (difficultyFilter !== 'ALL' && q.difficulty !== difficultyFilter) return false;
+      if (difficultyFilter !== 'ALL' && normalizeDifficultyLevel(q.difficulty) !== difficultyFilter) {
+        return false;
+      }
       if (originFilter !== 'ALL' && q.origin !== originFilter) return false;
       if (qLower) {
         const hay = `${q.questionText} ${q.sourceName} ${q.explanation} ${q.options.join(' ')}`.toLowerCase();
@@ -157,7 +162,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                بر اساس سختی ({formatPersianNumber(3)})
+                بر اساس سختی ({formatPersianNumber(10)} سطح)
               </button>
             </div>
 
@@ -259,13 +264,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             })}
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {difficultySummaries.map((item) => {
               const isSelected = difficultyFilter === item.difficulty;
               return (
                 <div
                   key={item.difficulty}
-                  className={`rounded-xl border p-6 transition-colors flex flex-col justify-between bg-[var(--bg-surface)] shadow-[var(--card-shadow)] ${
+                  data-difficulty-level={item.meta.level}
+                  className={`diff-card-accent rounded-xl border p-5 transition-colors flex flex-col justify-between bg-[var(--bg-surface)] shadow-[var(--card-shadow)] ${
                     isSelected
                       ? 'border-[var(--accent-ink)]'
                       : 'border-[var(--border-hairline)] hover:border-[var(--accent-ink)]/50'
@@ -273,38 +279,41 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] tabular-nums">
-                      <span>{formatPersianNumber(item.total)} سوال</span>
-                      <span>
-                        {item.accuracy !== null
-                          ? `دقت ${formatPersianNumber(item.accuracy)}٪`
-                          : 'بدون پاسخ'}
+                      <DifficultyBadge
+                        difficulty={item.difficulty}
+                        showTierTitle={false}
+                        compact={true}
+                      />
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        +{formatPersianNumber(item.meta.basePoints)} امتیاز
                       </span>
                     </div>
-                    <h2 className="mt-2 font-serif text-xl font-bold text-[var(--text-primary)]">
-                      سطح {item.difficulty}
+                    <h2 className="mt-2.5 font-serif text-base font-bold text-[var(--text-primary)]">
+                      {item.meta.tierTitle}
                     </h2>
-                    <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                      {DIFFICULTY_DESC[item.difficulty]}
+                    <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {item.meta.description}
                     </p>
-                    <p className="mt-2 text-xs text-[var(--text-secondary)] tabular-nums">
-                      {formatPersianNumber(item.unseen)} سوال دیده‌نشده
+                    <p className="mt-2.5 text-xs text-[var(--text-muted)] tabular-nums">
+                      {formatPersianNumber(item.total)} سوال · {formatPersianNumber(item.unseen)} جدید
+                      {item.accuracy !== null ? ` · دقت ${formatPersianNumber(item.accuracy)}٪` : ''}
                     </p>
                   </div>
 
-                  <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                  <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setDifficultyFilter(isSelected ? 'ALL' : item.difficulty)}
                       className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
                     >
-                      {isSelected ? 'نمایش همه در جدول' : 'مشاهده سوالات این سطح'}
+                      {isSelected ? 'نمایش همه' : 'فهرست'}
                     </button>
                     <button
                       type="button"
                       onClick={() => onStartFilteredQuiz([], item.difficulty)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      <span>شروع آزمون {item.difficulty}</span>
+                      <span>شروع آزمون</span>
                       <Play className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </div>
@@ -384,27 +393,40 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         <div className="lg:col-span-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] flex flex-col justify-between">
           <div>
             <h2 className="font-serif text-base font-bold text-[var(--text-primary)] pb-3 border-b border-[var(--border-hairline)]">
-              توازن سطح دشواری بانک سوالات
+              توازن ۱۰ سطح دشواری بانک سوالات
             </h2>
-            <div className="mt-4 space-y-3.5">
-              {analytics.difficultyDistribution.map((item) => (
-                <div key={item.difficulty} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--text-primary)]">
-                      سطح {item.difficulty}
-                    </span>
-                    <span className="text-[var(--text-secondary)] tabular-nums">
-                      {formatPersianNumber(item.count)} سوال ({formatPersianNumber(item.percent)}٪)
-                    </span>
+            <div className="mt-4 space-y-2.5">
+              {analytics.difficultyDistribution.map((item) => {
+                const diffMeta = getDifficultyMeta(item.difficulty);
+                return (
+                  <div
+                    key={item.difficulty}
+                    data-difficulty-level={diffMeta.level}
+                    className="space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                        <span className="diff-dot h-2 w-2 rounded-full shrink-0" aria-hidden="true" />
+                        <span>
+                          {diffMeta.shortLabel} ({diffMeta.tierTitle})
+                        </span>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          · {formatPersianNumber(diffMeta.basePoints)} امتیاز
+                        </span>
+                      </span>
+                      <span className="text-[var(--text-secondary)] tabular-nums">
+                        {formatPersianNumber(item.count)} سوال ({formatPersianNumber(item.percent)}٪)
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-md bg-[var(--bg-subtle)] overflow-hidden">
+                      <div
+                        className="diff-bar h-full rounded-md transition-all duration-200"
+                        style={{width: `${item.percent}%`}}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-md bg-[var(--bg-subtle)] overflow-hidden">
-                    <div
-                      className="h-full bg-[var(--accent)] rounded-md transition-all duration-200"
-                      style={{width: `${item.percent}%`}}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -466,10 +488,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               aria-label="فیلتر سطح سختی در آرشیو"
               className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
             >
-              <option value="ALL">همه سطوح سختی</option>
-              {Object.values(DifficultyLevel).map((d) => (
-                <option key={d} value={d}>
-                  سطح {d}
+              <option value="ALL">همه ۱۰ سطح سختی</option>
+              {DIFFICULTY_LEVELS.map((d) => (
+                <option key={d.value} value={d.value}>
+                  {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
                 </option>
               ))}
             </select>
@@ -496,7 +518,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
                 <th className="py-3 px-4 font-semibold">پرسش و منبع</th>
                 <th className="py-3 px-4 font-semibold whitespace-nowrap">موضوع</th>
-                <th className="py-3 px-4 font-semibold whitespace-nowrap">سختی</th>
+                <th className="py-3 px-4 font-semibold whitespace-nowrap">سختی و امتیاز</th>
                 <th className="py-3 px-4 font-semibold whitespace-nowrap">تعداد نمایش</th>
                 <th className="py-3 px-4 font-semibold">آخرین پاسخ ثبت‌شده شما</th>
                 <th className="py-3 px-4 font-semibold whitespace-nowrap">عملیات</th>
@@ -512,26 +534,47 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               ) : (
                 filteredQuestions.map((q) => {
                   const lastAns = q.answerHistory[0];
+                  const diffMeta = getDifficultyMeta(q.difficulty);
                   return (
                     <tr
                       key={q.id}
-                      className="hover:bg-[var(--bg-input)] transition-colors"
+                      data-difficulty-level={diffMeta.level}
+                      className="diff-row-accent hover:bg-[var(--bg-input)] transition-colors"
                     >
                       <td className="py-3.5 px-4 max-w-md">
                         <p className="font-medium text-sm text-[var(--text-primary)] line-clamp-2 leading-relaxed">
-                          {q.questionText}
+                          <MathRichText text={q.questionText} />
                         </p>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
                           <span>منبع: {q.sourceName}</span>
                           <span aria-hidden="true">·</span>
                           <span>{q.curatedBy || ORIGIN_LABEL[q.origin]}</span>
+                          {q.media && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[var(--accent-ink)] font-medium">
+                                {[
+                                  q.media.formulaLatex ? 'فرمول' : '',
+                                  q.media.imageUrl ? 'شکل' : '',
+                                  q.media.chart ? 'نمودار' : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' / ')}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap text-[var(--text-secondary)]">
                         {q.category}
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap text-[var(--text-secondary)] font-medium">
-                        {q.difficulty}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <DifficultyBadge
+                          difficulty={q.difficulty}
+                          showPoints={true}
+                          showTierTitle={false}
+                          compact={true}
+                        />
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap tabular-nums font-semibold text-[var(--text-primary)]">
                         {formatPersianNumber(q.shownCount)} بار
@@ -611,15 +654,21 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl">
+          <div
+            data-difficulty-level={getDifficultyMeta(inspectingQuestion.difficulty).level}
+            className="diff-card-accent w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
               <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-[var(--accent-ink)]">
                   {inspectingQuestion.category}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>سطح {inspectingQuestion.difficulty}</span>
-                <span aria-hidden="true">·</span>
+                <DifficultyBadge
+                  difficulty={inspectingQuestion.difficulty}
+                  showPoints={true}
+                  showMeter={true}
+                  compact={true}
+                />
                 <span className="tabular-nums">
                   تعداد نمایش: {formatPersianNumber(inspectingQuestion.shownCount)} بار
                 </span>
@@ -635,8 +684,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
 
             <h3 className="mt-4 font-serif text-lg font-bold text-[var(--text-primary)] leading-relaxed">
-              {inspectingQuestion.questionText}
+              <MathRichText text={inspectingQuestion.questionText} />
             </h3>
+
+            <QuestionVisuals media={inspectingQuestion.media} compact={true} />
 
             <ul className="mt-4 space-y-2">
               {inspectingQuestion.options.map((opt, idx) => (
@@ -648,7 +699,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       : 'border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
                   }`}
                 >
-                  <span>{opt}</span>
+                  <span>
+                    <MathRichText text={opt} />
+                  </span>
                   {idx === inspectingQuestion.correctIndex && (
                     <span className="text-xs font-semibold text-[var(--success-ink)]">
                       گزینه صحیح
@@ -660,7 +713,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
             <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] text-sm text-[var(--text-secondary)] leading-relaxed">
               <p className="text-xs font-semibold text-[var(--text-muted)] mb-1">توضیح دانشنامه‌ای:</p>
-              <p>{inspectingQuestion.explanation}</p>
+              <p>
+                <MathRichText text={inspectingQuestion.explanation} />
+              </p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
                 <span>منبع: {inspectingQuestion.sourceName}</span>
                 {sanitizeHttpUrl(inspectingQuestion.sourceUrl) && (
@@ -712,7 +767,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                               : 'font-semibold text-[var(--danger-ink)]'
                           }
                         >
-                          {h.isCorrect ? 'درست' : 'نادرست'}
+                          {h.isCorrect
+                            ? `درست (+${formatPersianNumber(h.pointsEarned)})`
+                            : 'نادرست'}
                         </span>
                       </div>
                     </div>

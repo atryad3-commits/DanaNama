@@ -9,6 +9,8 @@ import {
   History,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   Moon,
   Pencil,
   RotateCcw,
@@ -36,6 +38,11 @@ import {
 } from '../types/knowledge';
 import {computeKnowledgeAnalytics} from '../utils/analytics';
 import {
+  DIFFICULTY_LEVELS,
+  getDifficultyMeta,
+  normalizeDifficultyLevel,
+} from '../utils/difficulty';
+import {
   formatPersianDate,
   formatPersianNumber,
   sanitizeHttpUrl,
@@ -47,7 +54,9 @@ import {
   playWrongSound,
   saveSoundPreference,
 } from '../utils/soundEffects';
+import {DifficultyBadge} from './DifficultyBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
+import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
 interface QuizStageProps {
   questions: KnowledgeQuestion[];
@@ -59,6 +68,9 @@ interface QuizStageProps {
   selectionMode: QuizSelectionMode;
   fallbackNotice: string | null;
   theme: AppTheme;
+  isFocusMode: boolean;
+  onToggleFocusMode: () => void;
+  onExitFocusMode: () => void;
   onChangeTheme: (theme: AppTheme) => void;
   onChangeCategories: (categories: QuestionCategory[]) => void;
   onChangeDifficulty: (difficulty: DifficultyLevel | 'ALL') => void;
@@ -90,6 +102,9 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   selectionMode,
   fallbackNotice,
   theme,
+  isFocusMode,
+  onToggleFocusMode,
+  onExitFocusMode,
   onChangeTheme,
   onChangeCategories,
   onChangeDifficulty,
@@ -103,6 +118,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   onOpenCommandPalette,
 }) => {
   const isOnline = useOnlineStatus();
+  const [pendingOriginalIndex, setPendingOriginalIndex] = useState<number | null>(null);
   const [selectedOriginalIndex, setSelectedOriginalIndex] = useState<number | null>(null);
   const [latestResult, setLatestResult] = useState<AnswerRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -143,6 +159,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   }, [presentationKey]);
 
   useEffect(() => {
+    setPendingOriginalIndex(null);
     setSelectedOriginalIndex(null);
     setLatestResult(null);
     setIsSubmitting(false);
@@ -160,10 +177,23 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     }
   };
 
-  const handleOptionClick = async (originalIndex: number) => {
+  const handleOptionSelect = (originalIndex: number) => {
     if (!currentQuestion || selectedOriginalIndex !== null || isSubmitting) return;
+    setPendingOriginalIndex(originalIndex);
+  };
 
-    const isCorrect = originalIndex === currentQuestion.correctIndex;
+  const handleConfirmAnswer = async () => {
+    if (
+      !currentQuestion ||
+      pendingOriginalIndex === null ||
+      selectedOriginalIndex !== null ||
+      isSubmitting
+    ) {
+      return;
+    }
+
+    const chosenIndex = pendingOriginalIndex;
+    const isCorrect = chosenIndex === currentQuestion.correctIndex;
     if (soundEnabled) {
       if (isCorrect) {
         playCorrectSound();
@@ -173,9 +203,10 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     }
 
     setIsSubmitting(true);
-    setSelectedOriginalIndex(originalIndex);
+    setSelectedOriginalIndex(chosenIndex);
+    setPendingOriginalIndex(null);
     try {
-      const record = await onSelectAnswer(currentQuestion.id, originalIndex);
+      const record = await onSelectAnswer(currentQuestion.id, chosenIndex);
       setLatestResult(record);
     } finally {
       setIsSubmitting(false);
@@ -237,12 +268,37 @@ export const QuizStage: React.FC<QuizStageProps> = ({
       ) {
         return;
       }
+      const hasOpenDialog = Boolean(document.querySelector('[role="dialog"]'));
+      if (hasOpenDialog) return;
+
+      if (e.key === 'Escape') {
+        if (selectedOriginalIndex === null && pendingOriginalIndex !== null) {
+          e.preventDefault();
+          setPendingOriginalIndex(null);
+          return;
+        }
+        if (isFocusMode) {
+          e.preventDefault();
+          onExitFocusMode();
+          return;
+        }
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        onToggleFocusMode();
+        return;
+      }
+
       if (selectedOriginalIndex === null && ['1', '2', '3', '4'].includes(e.key)) {
         const displayIdx = Number(e.key) - 1;
         const originalIdx = optionPermutation[displayIdx];
         if (originalIdx !== undefined) {
-          void handleOptionClick(originalIdx);
+          handleOptionSelect(originalIdx);
         }
+      } else if (selectedOriginalIndex === null && pendingOriginalIndex !== null && e.key === 'Enter') {
+        e.preventDefault();
+        void handleConfirmAnswer();
       } else if (selectedOriginalIndex !== null && e.key === 'Enter') {
         e.preventDefault();
         onNextQuestion();
@@ -292,7 +348,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     return questions.filter(
       (q) =>
         (!catSet || catSet.has(q.category)) &&
-        (draftDifficulty === 'ALL' || q.difficulty === draftDifficulty)
+        (draftDifficulty === 'ALL' || normalizeDifficultyLevel(q.difficulty) === draftDifficulty)
     ).length;
   }, [questions, draftCategories, draftDifficulty]);
 
@@ -317,99 +373,156 @@ export const QuizStage: React.FC<QuizStageProps> = ({
         : `${selectedCategories.slice(0, 2).join('، ')} (+${formatPersianNumber(selectedCategories.length - 2)} مورد دیگر)`;
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6">
-      {/* Quiet, Distraction-Free Top Utility Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
-        <div className="flex flex-wrap items-center gap-2 tabular-nums">
-          <span>
-            امتیاز:{' '}
-            <strong className="font-semibold text-[var(--accent-ink)]">
-              {formatPersianNumber(meta.totalScore)}
-            </strong>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            هدف امروز:{' '}
-            <strong className="font-semibold text-[var(--text-primary)]">
-              {formatPersianNumber(analytics.todayAnswered)} / {formatPersianNumber(analytics.dailyGoal)}
-            </strong>
-          </span>
-          <span aria-hidden="true">·</span>
+    <div
+      className={
+        isFocusMode
+          ? 'w-full max-w-5xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-4'
+          : 'w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6'
+      }
+    >
+      {isFocusMode ? (
+        <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => {
-              setDraftCategories(selectedCategories);
-              setDraftDifficulty(selectedDifficulty);
-              setIsCategoryPickerOpen((prev) => !prev);
-            }}
-            className="text-[var(--accent-ink)] hover:underline cursor-pointer"
+            onClick={onExitFocusMode}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="بازگشت به نمای کامل (کلید Esc)"
           >
-            محدوده: {activeCategoryLabel}
-            {selectedDifficulty !== 'ALL' ? ` (سطح ${selectedDifficulty})` : ''}
+            <Minimize2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+            <span>خروج از تمام‌صفحه</span>
           </button>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setDraftCategories(selectedCategories);
-              setDraftDifficulty(selectedDifficulty);
-              setIsCategoryPickerOpen((prev) => !prev);
-            }}
-            aria-expanded={isCategoryPickerOpen}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isCategoryPickerOpen || selectedCategories.length > 0
-                ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-pressed={soundEnabled}
+              title={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
+              className="inline-flex items-center justify-center p-2 text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+              aria-label={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onNextQuestion}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="رفتن به سوال تصادفی بعدی"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>سوال بعدی</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Quiet, Distraction-Free Top Utility Strip */
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center gap-2 tabular-nums">
             <span>
-              انتخاب دسته‌ها
-              {selectedCategories.length > 0
-                ? ` (${formatPersianNumber(selectedCategories.length)})`
-                : ''}
+              امتیاز:{' '}
+              <strong className="font-semibold text-[var(--accent-ink)]">
+                {formatPersianNumber(meta.totalScore)}
+              </strong>
             </span>
-          </button>
+            <span aria-hidden="true">·</span>
+            <span>
+              هدف امروز:{' '}
+              <strong className="font-semibold text-[var(--text-primary)]">
+                {formatPersianNumber(analytics.todayAnswered)} / {formatPersianNumber(analytics.dailyGoal)}
+              </strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftCategories(selectedCategories);
+                setDraftDifficulty(selectedDifficulty);
+                setIsCategoryPickerOpen((prev) => !prev);
+              }}
+              className="text-[var(--accent-ink)] hover:underline cursor-pointer"
+            >
+              محدوده: {activeCategoryLabel}
+              {selectedDifficulty !== 'ALL' ? ` (${selectedDifficulty})` : ''}
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            aria-pressed={soundEnabled}
-            title={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-            )}
-            <span>{soundEnabled ? 'صدا روشن' : 'صدا خاموش'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDraftCategories(selectedCategories);
+                setDraftDifficulty(selectedDifficulty);
+                setIsCategoryPickerOpen((prev) => !prev);
+              }}
+              aria-expanded={isCategoryPickerOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isCategoryPickerOpen || selectedCategories.length > 0
+                  ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                انتخاب دسته‌ها
+                {selectedCategories.length > 0
+                  ? ` (${formatPersianNumber(selectedCategories.length)})`
+                  : ''}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => openUtilityTab('settings')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>تنظیمات</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-pressed={soundEnabled}
+              title={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              )}
+              <span>{soundEnabled ? 'صدا روشن' : 'صدا خاموش'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onNextQuestion}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>سوال تصادفی دیگر</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              title="حالت تمام‌صفحه برای تمرکز کامل روی سوال (کلید F)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--accent-ink)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+              <span>تمام‌صفحه (تمرکز)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openUtilityTab('settings')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>تنظیمات</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onNextQuestion}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>سوال تصادفی دیگر</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Multi-Category Quiz Launcher Panel */}
-      {isCategoryPickerOpen && (
+      {!isFocusMode && isCategoryPickerOpen && (
         <section
           aria-label="انتخاب یک یا چند دسته‌بندی برای شروع آزمون"
           className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-[var(--card-shadow)] space-y-5"
@@ -487,18 +600,32 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-[var(--text-secondary)]">سطح سختی:</span>
               <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)]">
-                {(['ALL', ...Object.values(DifficultyLevel)] as const).map((lvl) => (
+                <button
+                  type="button"
+                  onClick={() => setDraftDifficulty('ALL')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    draftDifficulty === 'ALL'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  همه سطوح
+                </button>
+                {DIFFICULTY_LEVELS.map((lvl) => (
                   <button
-                    key={lvl}
+                    key={lvl.value}
                     type="button"
-                    onClick={() => setDraftDifficulty(lvl)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                      draftDifficulty === lvl
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    data-difficulty-level={lvl.level}
+                    onClick={() => setDraftDifficulty(lvl.value)}
+                    title={`${lvl.shortLabel} (${lvl.tierTitle}) — ${formatPersianNumber(lvl.basePoints)} امتیاز`}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      draftDifficulty === lvl.value
+                        ? 'diff-badge border shadow-sm'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {lvl === 'ALL' ? 'همه سطوح' : lvl}
+                    <span className="diff-dot h-2 w-2 rounded-full shrink-0" aria-hidden="true" />
+                    <span>{formatPersianNumber(lvl.level)}</span>
                   </button>
                 ))}
               </div>
@@ -527,7 +654,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
         </section>
       )}
 
-      {fallbackNotice && (
+      {!isFocusMode && fallbackNotice && (
         <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
           {fallbackNotice}
         </div>
@@ -563,46 +690,61 @@ export const QuizStage: React.FC<QuizStageProps> = ({
         ) : (
           <motion.article
             key={presentationKey}
+            data-difficulty-level={getDifficultyMeta(currentQuestion.difficulty).level}
             initial={{opacity: 0, y: 6}}
             animate={{opacity: 1, y: 0}}
             transition={{duration: 0.16}}
-            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 md:p-10 shadow-[var(--card-shadow)]"
+            className="diff-card-accent rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 md:p-10 shadow-[var(--card-shadow)]"
           >
-            {/* Unboxed 1-Line Metadata Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] pb-4 border-b border-[var(--border-hairline)]">
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Unboxed 1-Line Metadata Header with Difficulty Color & Points */}
+            <div className="diff-header-wash -mx-6 -mt-6 sm:-mx-8 sm:-mt-8 md:-mx-10 md:-mt-10 px-6 sm:px-8 md:px-10 pt-4 pb-3.5 rounded-t-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] border-b border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="font-semibold text-[var(--accent-ink)]">
                   {currentQuestion.category}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>سطح {currentQuestion.difficulty}</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  نمایش {formatPersianNumber(currentQuestion.shownCount)} بار
-                </span>
+                <DifficultyBadge
+                  difficulty={currentQuestion.difficulty}
+                  showPoints={true}
+                  showMeter={true}
+                />
+                {!isFocusMode && (
+                  <span className="tabular-nums text-[var(--text-muted)]">
+                    نمایش {formatPersianNumber(currentQuestion.shownCount)} بار
+                  </span>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsEditingQuestion(true)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
-                title="تصحیح سوال یا گزینه صحیح"
-              >
-                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>تصحیح</span>
-              </button>
+              {!isFocusMode && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingQuestion(true)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
+                  title="تصحیح سوال، سطح سختی یا گزینه صحیح"
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>تصحیح</span>
+                </button>
+              )}
             </div>
 
             {/* Question Stem */}
-            <h1 className="mt-6 font-serif text-xl sm:text-2xl font-semibold leading-[1.85] text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line">
-              {currentQuestion.questionText}
+            <h1
+              className={`mt-6 font-serif font-semibold leading-[1.9] text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line ${
+                isFocusMode ? 'text-xl sm:text-2xl md:text-[26px]' : 'text-xl sm:text-2xl'
+              }`}
+            >
+              <MathRichText text={currentQuestion.questionText} />
             </h1>
+
+            {/* Optional Figure, Formula, and Chart Display */}
+            <QuestionVisuals media={currentQuestion.media} />
 
             {/* Focused 4-Option Group */}
             <div className="mt-7 grid grid-cols-1 md:grid-cols-2 gap-4" role="radiogroup" aria-label="گزینه‌های پاسخ">
               {optionPermutation.map((originalIdx, displayIdx) => {
                 const optText = currentQuestion.options[originalIdx];
                 const isAnswered = selectedOriginalIndex !== null;
+                const isPending = !isAnswered && originalIdx === pendingOriginalIndex;
                 const isCorrectOption = originalIdx === currentQuestion.correctIndex;
                 const isUserPick = originalIdx === selectedOriginalIndex;
 
@@ -611,7 +753,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 let badgeClasses =
                   'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]';
 
-                if (isAnswered) {
+                if (isPending) {
+                  containerClasses =
+                    'border-[var(--accent)] bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]/25 text-[var(--text-primary)]';
+                  badgeClasses = 'bg-[var(--accent)] border-[var(--accent)] text-white';
+                } else if (isAnswered) {
                   if (isCorrectOption) {
                     containerClasses =
                       'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success-text)]';
@@ -632,9 +778,13 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                   <button
                     key={`${currentQuestion.id}_${originalIdx}`}
                     type="button"
+                    role="radio"
+                    aria-checked={isAnswered ? isUserPick : isPending}
                     disabled={isAnswered || isSubmitting}
-                    onClick={() => handleOptionClick(originalIdx)}
-                    className={`w-full min-h-[76px] flex items-center justify-between gap-4 rounded-xl border px-5 py-4 text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
+                    onClick={() => handleOptionSelect(originalIdx)}
+                    className={`w-full ${
+                      isFocusMode ? 'min-h-[84px]' : 'min-h-[76px]'
+                    } flex items-center justify-between gap-4 rounded-xl border px-5 py-4 text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
                       isAnswered ? 'cursor-default' : 'cursor-pointer'
                     } ${containerClasses}`}
                   >
@@ -645,10 +795,16 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                         {OPTION_LABELS[displayIdx]}
                       </span>
                       <span className="text-[15px] sm:text-base font-medium leading-relaxed">
-                        {optText}
+                        <MathRichText text={optText} />
                       </span>
                     </div>
 
+                    {isPending && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)] shrink-0 whitespace-nowrap">
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                        <span>در انتظار تایید</span>
+                      </span>
+                    )}
                     {isAnswered && isCorrectOption && (
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success-ink)] shrink-0 whitespace-nowrap">
                         <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
@@ -665,6 +821,52 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 );
               })}
             </div>
+
+            {/* Answer Confirmation Bar (prevents accidental clicks before submitting) */}
+            {selectedOriginalIndex === null && pendingOriginalIndex !== null && (
+              <motion.div
+                initial={{opacity: 0, y: 4}}
+                animate={{opacity: 1, y: 0}}
+                transition={{duration: 0.14}}
+                role="region"
+                aria-label="تایید پاسخ انتخاب‌شده"
+                className="mt-5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="text-xs sm:text-sm text-[var(--text-primary)]">
+                  <span>
+                    گزینه{' '}
+                    <strong className="font-bold text-[var(--accent-ink)]">
+                      {OPTION_LABELS[Math.max(0, optionPermutation.indexOf(pendingOriginalIndex))]}
+                    </strong>{' '}
+                    انتخاب شده است؛ برای ثبت نهایی تایید کنید یا گزینه دیگری برگزینید.
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setPendingOriginalIndex(null)}
+                    className="px-3 py-2 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    انصراف / تغییر
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleConfirmAnswer()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>تایید و ثبت پاسخ</span>
+                  </button>
+                </div>
+              </motion.div>
+            )}
 
             {/* Immediate Result & Encyclopedic Explanation (shown only after answering) */}
             {latestResult && (
@@ -695,7 +897,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                       }`}
                     >
                       {selectedOriginalIndex === currentQuestion.correctIndex
-                        ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز)`
+                        ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز · ${getDifficultyMeta(currentQuestion.difficulty).shortLabel})`
                         : 'پاسخ نادرست بود — گزینه صحیح مشخص شده است'}
                     </span>
                   </div>
@@ -734,7 +936,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 </div>
 
                 <p className="mt-3.5 text-sm leading-[1.9] text-[var(--text-secondary)]">
-                  {currentQuestion.explanation}
+                  <MathRichText text={currentQuestion.explanation} />
                 </p>
 
                 {deepDiveError && (
@@ -787,12 +989,13 @@ export const QuizStage: React.FC<QuizStageProps> = ({
         )}
       </section>
 
-      {/* Secondary & Auxiliary Panels Moved Below Into Clean Tabs */}
-      <section
-        ref={utilityDeckRef}
-        aria-label="جزئیات تکمیلی، کارنامه و تنظیمات آزمون"
-        className="pt-4 space-y-4"
-      >
+      {/* Secondary & Auxiliary Panels Moved Below Into Clean Tabs (hidden in focus mode) */}
+      {!isFocusMode && (
+        <section
+          ref={utilityDeckRef}
+          aria-label="جزئیات تکمیلی، کارنامه و تنظیمات آزمون"
+          className="pt-4 space-y-4"
+        >
         <div
           className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit"
           role="tablist"
@@ -929,11 +1132,15 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
                   4
                 </span>{' '}
-                برای انتخاب گزینه و{' '}
+                برای انتخاب گزینه،{' '}
                 <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
                   Enter
                 </span>{' '}
-                برای سوال بعدی.
+                برای تایید پاسخ و سپس سوال بعدی، و{' '}
+                <span className="font-mono bg-[var(--bg-input)] text-[var(--text-primary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)]">
+                  F
+                </span>{' '}
+                برای تمام‌صفحه.
               </p>
               <button
                 type="button"
@@ -1147,12 +1354,14 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                   onChange={(e) => onChangeDifficulty(e.target.value as DifficultyLevel | 'ALL')}
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
                 >
-                  <option value="ALL">همه سطوح سختی</option>
-                  {Object.values(DifficultyLevel).map((diff) => {
-                    const count = questions.filter((q) => q.difficulty === diff).length;
+                  <option value="ALL">همه سطوح سختی (۱ تا ۱۰)</option>
+                  {DIFFICULTY_LEVELS.map((diff) => {
+                    const count = questions.filter(
+                      (q) => normalizeDifficultyLevel(q.difficulty) === diff.value
+                    ).length;
                     return (
-                      <option key={diff} value={diff}>
-                        سطح {diff} ({formatPersianNumber(count)})
+                      <option key={diff.value} value={diff.value}>
+                        {diff.shortLabel} · {diff.tierTitle} ({formatPersianNumber(diff.basePoints)} امتیاز) — {formatPersianNumber(count)} سوال
                       </option>
                     );
                   })}
@@ -1214,7 +1423,8 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             </div>
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {isEditingQuestion && currentQuestion && (
         <QuestionEditorModal

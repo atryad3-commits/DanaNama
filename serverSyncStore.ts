@@ -19,6 +19,29 @@ export interface ServerAnswerRecord {
   deviceId?: string;
 }
 
+export interface ServerQuestionChartPoint {
+  label: string;
+  value: number;
+}
+
+export interface ServerQuestionChart {
+  type: 'bar' | 'line' | 'pie' | 'function';
+  title?: string;
+  xLabel?: string;
+  yLabel?: string;
+  points?: ServerQuestionChartPoint[];
+  expression?: string;
+  xMin?: number;
+  xMax?: number;
+}
+
+export interface ServerQuestionMedia {
+  formulaLatex?: string;
+  imageUrl?: string;
+  imageCaption?: string;
+  chart?: ServerQuestionChart;
+}
+
 export interface ServerQuestionRecord {
   id: string;
   hash: string;
@@ -31,6 +54,7 @@ export interface ServerQuestionRecord {
   sourceUrl?: string;
   curatedBy?: string;
   difficulty: string;
+  media?: ServerQuestionMedia;
   shownCount: number;
   lastShownAt: string | null;
   answerHistory: ServerAnswerRecord[];
@@ -70,15 +94,33 @@ async function readDbFile(): Promise<NetworkDatabaseFile> {
   await fs.mkdir(DATA_DIR, {recursive: true});
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as NetworkDatabaseFile;
+      const parsed = JSON.parse(raw) as NetworkDatabaseFile;
     if (parsed && Array.isArray(parsed.questions)) {
+      let upgraded = parsed.schemaVersion !== 3;
+      const questions = parsed.questions.map((q) => {
+        const normalizedDiff = normalizeServerDifficulty(q.difficulty);
+        if (normalizedDiff !== q.difficulty) {
+          upgraded = true;
+          return {...q, difficulty: normalizedDiff};
+        }
+        return q;
+      });
+      if (upgraded) {
+        const nextDb: NetworkDatabaseFile = {
+          ...parsed,
+          schemaVersion: 3,
+          questions,
+        };
+        await writeDbFileAtomic(nextDb);
+        return nextDb;
+      }
       return parsed;
     }
   } catch {
     // Initialize fresh server store if absent
   }
   const initial: NetworkDatabaseFile = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     serverNodeId: `srv_${crypto.randomUUID().slice(0, 8)}`,
     lastUpdatedAt: null,
     questions: [],
@@ -113,7 +155,57 @@ const ALLOWED_CATEGORIES = new Set([
   'ایران‌شناسی و تمدن ایرانی',
 ]);
 
-const ALLOWED_DIFFICULTIES = new Set(['آسان', 'متوسط', 'دشوار']);
+const ALLOWED_DIFFICULTIES = new Set([
+  'سطح ۱',
+  'سطح ۲',
+  'سطح ۳',
+  'سطح ۴',
+  'سطح ۵',
+  'سطح ۶',
+  'سطح ۷',
+  'سطح ۸',
+  'سطح ۹',
+  'سطح ۱۰',
+]);
+
+const LEVEL_NAMES = [
+  'سطح ۱',
+  'سطح ۲',
+  'سطح ۳',
+  'سطح ۴',
+  'سطح ۵',
+  'سطح ۶',
+  'سطح ۷',
+  'سطح ۸',
+  'سطح ۹',
+  'سطح ۱۰',
+];
+
+function normalizeServerDifficulty(raw: unknown): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const idx = Math.min(10, Math.max(1, Math.round(raw))) - 1;
+    return LEVEL_NAMES[idx];
+  }
+  if (typeof raw !== 'string') return 'سطح ۵';
+  const trimmed = raw.trim();
+  if (ALLOWED_DIFFICULTIES.has(trimmed)) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'آسان' || lower === 'easy') return 'سطح ۲';
+  if (lower === 'متوسط' || lower === 'medium') return 'سطح ۵';
+  if (lower === 'دشوار' || lower === 'سخت' || lower === 'hard') return 'سطح ۸';
+  const ascii = lower.replace(/[۰-۹٠-٩]/g, (c) => {
+    const persian = '۰۱۲۳۴۵۶۷۸۹';
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    const pIdx = persian.indexOf(c);
+    if (pIdx !== -1) return String(pIdx);
+    const aIdx = arabic.indexOf(c);
+    if (aIdx !== -1) return String(aIdx);
+    return c;
+  });
+  const m = ascii.match(/\b(10|[1-9])\b/);
+  if (m) return LEVEL_NAMES[Number(m[1]) - 1];
+  return 'سطح ۵';
+}
 
 function sanitizeSafeHttpUrl(rawUrl: unknown): string | undefined {
   if (typeof rawUrl !== 'string') return undefined;
@@ -128,6 +220,82 @@ function sanitizeSafeHttpUrl(rawUrl: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const SAFE_SERVER_DATA_IMAGE_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function sanitizeServerMedia(raw: unknown): ServerQuestionMedia | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+
+  const formulaLatex =
+    typeof obj.formulaLatex === 'string' && obj.formulaLatex.trim()
+      ? obj.formulaLatex.trim().slice(0, 1500)
+      : undefined;
+
+  let imageUrl: string | undefined;
+  if (typeof obj.imageUrl === 'string' && obj.imageUrl.trim()) {
+    const trimmed = obj.imageUrl.trim();
+    if (trimmed.toLowerCase().startsWith('data:')) {
+      if (trimmed.length <= 950_000 && SAFE_SERVER_DATA_IMAGE_REGEX.test(trimmed)) {
+        imageUrl = trimmed.replace(/\s+/g, '');
+      }
+    } else {
+      imageUrl = sanitizeSafeHttpUrl(trimmed);
+    }
+  }
+
+  const imageCaption =
+    imageUrl && typeof obj.imageCaption === 'string' && obj.imageCaption.trim()
+      ? obj.imageCaption.trim().slice(0, 300)
+      : undefined;
+
+  let chart: ServerQuestionChart | undefined;
+  if (obj.chart && typeof obj.chart === 'object') {
+    const c = obj.chart as Record<string, unknown>;
+    const rawType = typeof c.type === 'string' ? c.type : '';
+    if (rawType === 'bar' || rawType === 'line' || rawType === 'pie' || rawType === 'function') {
+      const title =
+        typeof c.title === 'string' && c.title.trim() ? c.title.trim().slice(0, 160) : undefined;
+      const xLabel =
+        typeof c.xLabel === 'string' && c.xLabel.trim() ? c.xLabel.trim().slice(0, 80) : undefined;
+      const yLabel =
+        typeof c.yLabel === 'string' && c.yLabel.trim() ? c.yLabel.trim().slice(0, 80) : undefined;
+
+      if (rawType === 'function') {
+        const expression =
+          typeof c.expression === 'string' && c.expression.trim()
+            ? c.expression.trim().slice(0, 200)
+            : '';
+        if (expression) {
+          const rawMin = typeof c.xMin === 'number' && Number.isFinite(c.xMin) ? c.xMin : -5;
+          const rawMax = typeof c.xMax === 'number' && Number.isFinite(c.xMax) ? c.xMax : 5;
+          const xMin = Math.max(-1000, Math.min(1000, rawMin));
+          const xMax = Math.max(xMin + 0.1, Math.min(1000, rawMax));
+          chart = {type: rawType, title, xLabel, yLabel, expression, xMin, xMax};
+        }
+      } else {
+        const rawPoints = Array.isArray(c.points) ? c.points.slice(0, 24) : [];
+        const points: ServerQuestionChartPoint[] = [];
+        for (const pt of rawPoints) {
+          if (!pt || typeof pt !== 'object') continue;
+          const p = pt as Record<string, unknown>;
+          const label = typeof p.label === 'string' ? p.label.trim().slice(0, 80) : '';
+          const value = Number(p.value);
+          if (label && Number.isFinite(value)) {
+            points.push({label, value});
+          }
+        }
+        if (points.length >= 2) {
+          chart = {type: rawType, title, xLabel, yLabel, points};
+        }
+      }
+    }
+  }
+
+  if (!formulaLatex && !imageUrl && !chart) return undefined;
+  return {formulaLatex, imageUrl, imageCaption, chart};
 }
 
 function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): ServerQuestionRecord | null {
@@ -185,8 +353,7 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
   const rawCategory = typeof q.category === 'string' ? q.category.trim() : '';
   const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : 'علوم و فناوری';
 
-  const rawDifficulty = typeof q.difficulty === 'string' ? q.difficulty.trim() : '';
-  const difficulty = ALLOWED_DIFFICULTIES.has(rawDifficulty) ? rawDifficulty : 'متوسط';
+  const difficulty = normalizeServerDifficulty(q.difficulty);
 
   return {
     id,
@@ -209,6 +376,7 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
         ? q.curatedBy.trim().slice(0, 160)
         : undefined,
     difficulty,
+    media: sanitizeServerMedia(q.media),
     shownCount:
       typeof q.shownCount === 'number' && Number.isFinite(q.shownCount) && q.shownCount >= 0
         ? Math.min(1000000, Math.trunc(q.shownCount))

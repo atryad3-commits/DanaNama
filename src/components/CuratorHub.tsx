@@ -19,9 +19,11 @@ import {
   KnowledgeQuestion,
   NewQuestionInput,
   QuestionCategory,
+  QuestionMedia,
   QuestionOrigin,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {
   downloadTextFile,
   formatPersianDate,
@@ -29,6 +31,9 @@ import {
   parseImportedQuestionsText,
   sanitizeHttpUrl,
 } from '../utils/importExport';
+import {sanitizeQuestionMedia} from '../utils/media';
+import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionMediaEditor} from './QuestionMediaEditor';
 
 interface CurationCallResult {
   added: KnowledgeQuestion[];
@@ -177,13 +182,14 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
   // Manual entry state
   const [mCategory, setMCategory] = useState<QuestionCategory>(QuestionCategory.ScienceTech);
-  const [mDifficulty, setMDifficulty] = useState<DifficultyLevel>(DifficultyLevel.Medium);
+  const [mDifficulty, setMDifficulty] = useState<DifficultyLevel>(DifficultyLevel.Level5);
   const [mQuestionText, setMQuestionText] = useState('');
   const [mOptions, setMOptions] = useState<[string, string, string, string]>(['', '', '', '']);
   const [mCorrectIndex, setMCorrectIndex] = useState<number>(0);
   const [mExplanation, setMExplanation] = useState('');
   const [mSourceName, setMSourceName] = useState('');
   const [mSourceUrl, setMSourceUrl] = useState('');
+  const [mMedia, setMMedia] = useState<QuestionMedia | undefined>(undefined);
   const [manualMessage, setManualMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
   // File import state
@@ -398,6 +404,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           explanation: mExplanation.trim() || 'ثبت‌شده توسط کاربر در بانک شخصی.',
           sourceName: mSourceName.trim() || 'یادداشت شخصی کاربر',
           sourceUrl: sanitizeHttpUrl(mSourceUrl),
+          media: sanitizeQuestionMedia(mMedia),
           curatedBy: 'ثبت دستی کاربر',
           origin: QuestionOrigin.Manual,
         },
@@ -409,6 +416,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
         setMExplanation('');
         setMSourceName('');
         setMSourceUrl('');
+        setMMedia(undefined);
       } else {
         setManualMessage({type: 'err', text: 'سوالی با متن مشابه قبلاً در دیتابیس وجود دارد.'});
       }
@@ -617,10 +625,10 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   onChange={(e) => setWebDifficulty(e.target.value as DifficultyLevel | 'ALL')}
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
-                  <option value="ALL">همه سطوح (متنوع)</option>
-                  {Object.values(DifficultyLevel).map((d) => (
-                    <option key={d} value={d}>
-                      سطح {d}
+                  <option value="ALL">همه سطوح (۱ تا ۱۰ · متنوع)</option>
+                  {DIFFICULTY_LEVELS.map((d) => (
+                    <option key={d.level} value={d.value}>
+                      {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
                     </option>
                   ))}
                 </select>
@@ -755,11 +763,20 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
               <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] overflow-hidden">
                 {curateResult.added.map((q) => (
-                  <div key={q.id} className="p-4 bg-[var(--bg-input)]">
+                  <div
+                    key={q.id}
+                    data-difficulty-level={getDifficultyMeta(q.difficulty).level}
+                    className="diff-card-accent p-4 bg-[var(--bg-input)]"
+                  >
                     <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
                       <span aria-hidden="true">·</span>
-                      <span>سطح {q.difficulty}</span>
+                      <DifficultyBadge
+                        difficulty={q.difficulty}
+                        showPoints={true}
+                        showTierTitle={false}
+                        compact={true}
+                      />
                       <span aria-hidden="true">·</span>
                       <span>منبع: {q.sourceName}</span>
                       {q.curatedBy && (
@@ -895,7 +912,9 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   }
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
-                  <option value="BALANCED">توزیع متوازن در همه ۸ دسته (اولویت با دسته‌های خلوت)</option>
+                  <option value="BALANCED">
+                    توزیع متوازن در همه {formatPersianNumber(Object.values(QuestionCategory).length)} دسته (اولویت با دسته‌های خلوت)
+                  </option>
                   {Object.values(QuestionCategory).map((c) => (
                     <option key={c} value={c}>
                       فقط دسته: {c} ({formatPersianNumber(categoryCounts.get(c) ?? 0)} موجود)
@@ -918,10 +937,10 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   onChange={(e) => setBulkDifficulty(e.target.value as DifficultyLevel | 'ALL')}
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
-                  <option value="ALL">ترکیبی و متوازن</option>
-                  {Object.values(DifficultyLevel).map((d) => (
-                    <option key={d} value={d}>
-                      سطح {d}
+                  <option value="ALL">ترکیبی و متوازن (۱۰ سطح)</option>
+                  {DIFFICULTY_LEVELS.map((d) => (
+                    <option key={d.level} value={d.value}>
+                      {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
                     </option>
                   ))}
                 </select>
@@ -1045,11 +1064,20 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               </p>
               <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] overflow-hidden max-h-[380px] overflow-y-auto">
                 {bulkAddedList.map((q) => (
-                  <div key={q.id} className="p-3.5 bg-[var(--bg-input)]">
+                  <div
+                    key={q.id}
+                    data-difficulty-level={getDifficultyMeta(q.difficulty).level}
+                    className="diff-card-accent p-3.5 bg-[var(--bg-input)]"
+                  >
                     <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
                       <span aria-hidden="true">·</span>
-                      <span>سطح {q.difficulty}</span>
+                      <DifficultyBadge
+                        difficulty={q.difficulty}
+                        showPoints={true}
+                        showTierTitle={false}
+                        compact={true}
+                      />
                       <span aria-hidden="true">·</span>
                       <span>{q.curatedBy || q.sourceName}</span>
                     </div>
@@ -1085,17 +1113,25 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                  سطح سختی
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                    سطح سختی (۱ تا ۱۰)
+                  </label>
+                  <DifficultyBadge
+                    difficulty={mDifficulty}
+                    showPoints={true}
+                    showMeter={true}
+                    compact={true}
+                  />
+                </div>
                 <select
                   value={mDifficulty}
                   onChange={(e) => setMDifficulty(e.target.value as DifficultyLevel)}
                   className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
-                  {Object.values(DifficultyLevel).map((d) => (
-                    <option key={d} value={d}>
-                      {d}
+                  {DIFFICULTY_LEVELS.map((d) => (
+                    <option key={d.level} value={d.value}>
+                      {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
                     </option>
                   ))}
                 </select>
@@ -1156,6 +1192,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
+
+            <QuestionMediaEditor value={mMedia} onChange={setMMedia} />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -1236,7 +1274,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               onClick={() => {
                 const sampleCsv =
                   '\uFEFFcategory,questionText,option1,option2,option3,option4,correctIndex,explanation,sourceName,sourceUrl,difficulty\n' +
-                  '"جغرافیا و ملل","پایتخت کشور ایسلند کدام شهر است؟","اسلو","ریکیاویک","هلسینکی","کپنهاگ",2,"ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.","Encyclopaedia Britannica","https://www.britannica.com/place/Reykjavik","آسان"\n';
+                  '"جغرافیا و ملل","پایتخت کشور ایسلند کدام شهر است؟","اسلو","ریکیاویک","هلسینکی","کپنهاگ",2,"ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.","Encyclopaedia Britannica","https://www.britannica.com/place/Reykjavik","سطح ۲"\n';
                 downloadTextFile('dananama-sample.csv', sampleCsv, 'text/csv;charset=utf-8');
               }}
               className="px-4 py-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"

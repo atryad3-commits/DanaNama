@@ -12,7 +12,14 @@ import {
   QuizSelectionMode,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {
+  calculateDifficultyAnswerPoints,
+  getDifficultyMeta,
+  isLegacyDifficultyValue,
+  normalizeDifficultyLevel,
+} from '../utils/difficulty';
 import {sanitizeHttpUrl} from '../utils/importExport';
+import {sanitizeQuestionMedia} from '../utils/media';
 import {
   cryptoRandomInt,
   cryptoShuffle,
@@ -70,6 +77,10 @@ export function normalizeQuestionHash(questionText: string): string {
     .replace(/[؟?!.,،؛:«»"']/g, '')
     .toLowerCase();
 }
+
+const SEED_DIFFICULTY_BY_HASH = new Map<string, DifficultyLevel>(
+  SEED_QUESTIONS.map((seed) => [normalizeQuestionHash(seed.questionText), seed.difficulty])
+);
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -147,11 +158,24 @@ function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
     changed = true;
   }
 
+  const hash = raw.hash || normalizeQuestionHash(raw.questionText);
+  let normalizedDifficulty = normalizeDifficultyLevel(raw.difficulty);
+  if (raw.origin === QuestionOrigin.Seed && isLegacyDifficultyValue(raw.difficulty)) {
+    normalizedDifficulty = SEED_DIFFICULTY_BY_HASH.get(hash) ?? normalizedDifficulty;
+  }
+  if (raw.difficulty !== normalizedDifficulty) {
+    changed = true;
+  }
+
+  const cleanMedia = sanitizeQuestionMedia(raw.media);
+
   return {
     record: {
       ...raw,
-      hash: raw.hash || normalizeQuestionHash(raw.questionText),
+      hash,
+      difficulty: normalizedDifficulty,
       sourceUrl: cleanSourceUrl,
+      media: cleanMedia,
       updatedAt,
       revision,
       originDeviceId,
@@ -225,6 +249,7 @@ export async function initializeDatabase(): Promise<{
         sourceName: seed.sourceName.trim(),
         sourceUrl: seed.sourceUrl?.trim() || undefined,
         difficulty: seed.difficulty,
+        media: sanitizeQuestionMedia(seed.media),
         shownCount: 0,
         lastShownAt: null,
         answerHistory: [],
@@ -265,6 +290,7 @@ export async function initializeDatabase(): Promise<{
           sourceName: seed.sourceName.trim(),
           sourceUrl: seed.sourceUrl?.trim() || undefined,
           difficulty: seed.difficulty,
+          media: sanitizeQuestionMedia(seed.media),
           shownCount: 0,
           lastShownAt: null,
           answerHistory: [],
@@ -383,10 +409,7 @@ export async function incrementQuestionShown(questionId: string): Promise<Knowle
 }
 
 function getPointsForDifficulty(difficulty: DifficultyLevel, newStreak: number): number {
-  const base =
-    difficulty === DifficultyLevel.Hard ? 20 : difficulty === DifficultyLevel.Medium ? 15 : 10;
-  const streakBonus = Math.min(10, Math.max(0, (newStreak - 1) * 2));
-  return base + streakBonus;
+  return calculateDifficultyAnswerPoints(difficulty, newStreak).totalPoints;
 }
 
 export async function recordQuestionAnswer(
@@ -523,9 +546,8 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
       sourceName: (input.sourceName || 'منبع کاربر').trim(),
       sourceUrl: sanitizeHttpUrl(input.sourceUrl),
       curatedBy: input.curatedBy?.trim() || undefined,
-      difficulty: Object.values(DifficultyLevel).includes(input.difficulty)
-        ? input.difficulty
-        : DifficultyLevel.Medium,
+      difficulty: normalizeDifficultyLevel(input.difficulty, DifficultyLevel.Level5),
+      media: sanitizeQuestionMedia(input.media),
       shownCount: existingItem ? existingItem.shownCount : 0,
       lastShownAt: existingItem ? existingItem.lastShownAt : null,
       answerHistory: existingItem ? existingItem.answerHistory : [],
@@ -566,24 +588,36 @@ export async function correctQuestionRecord(
   let nextHistory = updated.answerHistory;
   let nextMeta: UserKnowledgeMeta = meta;
 
+  const cleanDifficulty = normalizeDifficultyLevel(updated.difficulty);
+
   if (existing && recalculatePastAnswers && existing.answerHistory.length > 0) {
     let oldCorrectCount = 0;
     let oldScoreSum = 0;
     let newCorrectCount = 0;
     let newScoreSum = 0;
 
+    const oldBasePts = getDifficultyMeta(existing.difficulty).basePoints;
+    const newBasePts = getDifficultyMeta(cleanDifficulty).basePoints;
+    const difficultyChanged = existing.difficulty !== cleanDifficulty;
+
     nextHistory = existing.answerHistory.map((rec) => {
       if (rec.isCorrect) oldCorrectCount += 1;
       oldScoreSum += rec.pointsEarned;
 
       const isNowCorrect = rec.selectedIndex === updated.correctIndex;
-      const basePts =
-        updated.difficulty === DifficultyLevel.Hard
-          ? 20
-          : updated.difficulty === DifficultyLevel.Medium
-            ? 15
-            : 10;
-      const newPts = isNowCorrect ? (rec.pointsEarned > 0 ? rec.pointsEarned : basePts) : 0;
+      let newPts = 0;
+      if (isNowCorrect) {
+        if (rec.isCorrect && rec.pointsEarned > 0) {
+          if (difficultyChanged) {
+            const preservedBonus = Math.max(0, rec.pointsEarned - oldBasePts);
+            newPts = newBasePts + preservedBonus;
+          } else {
+            newPts = rec.pointsEarned;
+          }
+        } else {
+          newPts = newBasePts;
+        }
+      }
 
       if (isNowCorrect) newCorrectCount += 1;
       newScoreSum += newPts;
@@ -606,6 +640,7 @@ export async function correctQuestionRecord(
   const now = new Date().toISOString();
   const clean: KnowledgeQuestion = {
     ...updated,
+    difficulty: cleanDifficulty,
     questionText: updated.questionText.trim(),
     options: [
       updated.options[0].trim(),
@@ -616,6 +651,7 @@ export async function correctQuestionRecord(
     explanation: updated.explanation.trim(),
     sourceName: updated.sourceName.trim(),
     sourceUrl: sanitizeHttpUrl(updated.sourceUrl),
+    media: sanitizeQuestionMedia(updated.media),
     hash: normalizeQuestionHash(updated.questionText),
     answerHistory: nextHistory,
     updatedAt: now,
@@ -732,7 +768,11 @@ export function selectNextQuestion(
   let pool = questions.filter((q) => {
     if (q.deletedAt) return false;
     if (selectedCategorySet && !selectedCategorySet.has(q.category)) return false;
-    if (options.difficulty && options.difficulty !== 'ALL' && q.difficulty !== options.difficulty) {
+    if (
+      options.difficulty &&
+      options.difficulty !== 'ALL' &&
+      normalizeDifficultyLevel(q.difficulty) !== options.difficulty
+    ) {
       return false;
     }
     return true;
