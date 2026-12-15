@@ -7,10 +7,12 @@ import {
   Loader2,
   Monitor,
   Network,
+  Palette,
   RefreshCw,
   Upload,
 } from 'lucide-react';
 import {useOnlineStatus, usePWAInstall} from '../hooks/usePWAInstall';
+import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {httpSyncTransport, SyncReport} from '../storage/networkSync';
 import {
   CURRENT_SCHEMA_VERSION,
@@ -30,6 +32,8 @@ import {
 interface BackupSettingsViewProps {
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
   onExportBackup: () => Promise<KnowledgeBackupPayload>;
   onRestoreBackup: (
     payload: KnowledgeBackupPayload,
@@ -42,6 +46,8 @@ interface BackupSettingsViewProps {
 export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   questions,
   meta,
+  theme,
+  onChangeTheme,
   onExportBackup,
   onRestoreBackup,
   onRunNetworkSync,
@@ -149,42 +155,98 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
 
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-8">
-      <div className="pb-4 border-b border-[#E5E0D5]">
-        <h1 className="font-serif text-2xl font-bold text-[#1C1917]">
-          معماری شبکه، همگام‌سازی و پشتیبان‌گیری
+      <div className="pb-4 border-b border-[var(--border-hairline)]">
+        <h1 className="font-serif text-2xl font-bold text-[var(--text-primary)]">
+          ظاهر، شبکه، همگام‌سازی و پشتیبان‌گیری
         </h1>
-        <p className="mt-1 text-sm text-[#57534E]">
-          دیتابیس نسخه‌بندی‌شده (Schema v{formatPersianNumber(CURRENT_SCHEMA_VERSION)}) با قابلیت ارتقای خودکار، همگام‌سازی دوطرفه در شبکه محلی/سرور و خروجی کامل
+        <p className="mt-1 text-sm text-[var(--text-secondary)]">
+          شخصی‌سازی تم ظاهری، همگام‌سازی دوطرفه در شبکه محلی و مدیریت دیتابیس نسخه‌بندی‌شده (Schema v
+          {formatPersianNumber(CURRENT_SCHEMA_VERSION)})
         </p>
       </div>
 
+      {/* Appearance & Theme Selector Panel */}
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-5 shadow-[var(--card-shadow)]">
+        <div className="flex items-center gap-2.5 pb-4 border-b border-[var(--border-hairline)]">
+          <Palette className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+          <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
+            رنگ‌بندی و تم ظاهری برنامه
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {THEME_OPTIONS.map((opt) => {
+            const isSelected = theme === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeTheme(opt.id)}
+                aria-pressed={isSelected}
+                className={`text-right rounded-xl border p-5 transition-colors cursor-pointer flex flex-col justify-between gap-4 ${
+                  isSelected
+                    ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-input)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-serif text-base font-bold text-[var(--text-primary)]">
+                    {opt.label}
+                  </span>
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    {opt.swatches.map((hex, i) => (
+                      <span
+                        key={i}
+                        className="w-4 h-4 rounded border border-black/15"
+                        style={{backgroundColor: hex}}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {opt.description}
+                </p>
+                <div className="text-xs font-semibold text-[var(--accent-ink)]">
+                  {isSelected ? 'تم فعال فعلی' : 'انتخاب این تم'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Network Sync & Multi-Device Architecture Panel */}
-      <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E5E0D5]">
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-6 shadow-[var(--card-shadow)]">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
           <div className="flex items-center gap-2.5">
-            <Network className="w-5 h-5 text-[#1E3A8A]" aria-hidden="true" />
-            <h2 className="font-serif text-lg font-bold text-[#1C1917]">
+            <Network className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
               همگام‌سازی شبکه و اتصال کلاینت-سرور
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
             <span>
-              شناسه گره محلی: <span className="font-mono text-[#1C1917]">{meta.deviceId}</span>
+              شناسه گره محلی:{' '}
+              <span className="font-mono text-[var(--text-primary)]">{meta.deviceId}</span>
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              نسخه اسکیما: <span className="font-mono text-[#1C1917]">v{meta.schemaVersion}</span>
+              نسخه اسکیما:{' '}
+              <span className="font-mono text-[var(--text-primary)]">v{meta.schemaVersion}</span>
             </span>
           </div>
         </div>
 
-        <p className="text-xs leading-relaxed text-[#57534E]">
+        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
           تمامی رکوردها دارای شناسه یکتا، شماره بازبینی (Revision)، زمان آخرین ویرایش و نشانگر حذف منطقی (Tombstone) هستند. با همگام‌سازی دوطرفه، سوالات جدید، اصلاحات پاسخ، تعداد نمایش و تاریخچه پاسخ‌ها بدون تداخل میان چند رایانه ویندوزی روی شبکه همگام می‌شوند.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
           <div className="md:col-span-6">
-            <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="sync-server-url">
+            <label
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              htmlFor="sync-server-url"
+            >
               نشانی سرور شبکه (خالی = سرور فعلی برنامه؛ یا مثلاً http://192.168.1.10:3000)
             </label>
             <input
@@ -194,7 +256,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
               value={serverUrlInput}
               onChange={(e) => setServerUrlInput(e.target.value)}
               placeholder="پیش‌فرض: سرور میزبان فعلی"
-              className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-left text-[#1C1917]"
+              className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-left text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>
 
@@ -203,7 +265,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
               type="button"
               disabled={isPinging || !isOnline}
               onClick={() => void handlePingServer()}
-              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-4 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-4 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               {isPinging ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -219,7 +281,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
               type="button"
               disabled={isSyncing || !isOnline}
               onClick={() => void handleSyncNow()}
-              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 text-xs font-medium text-white hover:bg-[#172E6E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               {isSyncing ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -232,34 +294,39 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-          <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[#1C1917] cursor-pointer">
+          <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
             <input
               type="checkbox"
               checked={meta.autoNetworkSync}
               onChange={(e) => void onToggleAutoSync(e.target.checked)}
-              className="h-4 w-4 accent-[#1E3A8A] rounded cursor-pointer"
+              className="h-4 w-4 accent-[var(--accent)] rounded cursor-pointer"
             />
             <span>همگام‌سازی خودکار با سرور پس از تغییرات و ثبت پاسخ (در حالت آنلاین)</span>
           </label>
-          <span className="text-xs text-[#78716C] tabular-nums">
+          <span className="text-xs text-[var(--text-muted)] tabular-nums">
             آخرین همگام‌سازی: {formatPersianDate(meta.lastSyncedAt)}
           </span>
         </div>
 
         {syncError && (
-          <div className="rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B]">
+          <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger-text)]">
             {syncError}
           </div>
         )}
 
         {serverInfo && (
-          <div className="rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-4 flex flex-wrap items-center justify-between gap-4 text-xs text-[#44403C]">
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--text-secondary)]">
             <div>
               <span>گره سرور: </span>
-              <span className="font-mono font-semibold text-[#1C1917]">{serverInfo.serverNodeId}</span>
+              <span className="font-mono font-semibold text-[var(--text-primary)]">
+                {serverInfo.serverNodeId}
+              </span>
             </div>
             <div className="tabular-nums">
-              سوالات فعال در سرور: <strong>{formatPersianNumber(serverInfo.activeQuestions)}</strong>
+              سوالات فعال در سرور:{' '}
+              <strong className="text-[var(--text-primary)]">
+                {formatPersianNumber(serverInfo.activeQuestions)}
+              </strong>
             </div>
             <div className="tabular-nums">
               آخرین بروزرسانی سرور: {formatPersianDate(serverInfo.lastUpdatedAt)}
@@ -268,7 +335,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
         )}
 
         {syncReport && (
-          <div className="rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-4 py-3 text-xs text-[#14532D] flex flex-wrap items-center gap-3">
+          <div className="rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-4 py-3 text-xs text-[var(--success-text)] flex flex-wrap items-center gap-3">
             <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="tabular-nums">
               همگام‌سازی با گره <span className="font-mono">{syncReport.serverNodeId}</span> انجام شد —
@@ -283,23 +350,23 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Windows PWA Installation Panel */}
-        <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 space-y-5">
-          <div className="flex items-center gap-2.5 pb-3 border-b border-[#E5E0D5]">
-            <Monitor className="w-5 h-5 text-[#1E3A8A]" aria-hidden="true" />
-            <h2 className="font-serif text-lg font-bold text-[#1C1917]">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--card-shadow)]">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--border-hairline)]">
+            <Monitor className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
               وضعیت برنامه ویندوز (PWA)
             </h2>
           </div>
 
           {isInstalled ? (
-            <div className="flex items-start gap-3 rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] p-4 text-xs text-[#14532D] leading-relaxed">
+            <div className="flex items-start gap-3 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] p-4 text-xs text-[var(--success-text)] leading-relaxed">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 برنامه اکنون در حالت مستقل دسکتاپ (Standalone) اجرا می‌شود و برای استفاده آفلاین و سریع آماده است.
               </span>
             </div>
           ) : (
-            <div className="space-y-4 text-sm text-[#44403C] leading-relaxed">
+            <div className="space-y-4 text-sm text-[var(--text-secondary)] leading-relaxed">
               <p>
                 می‌توانید «دانانما» را به‌عنوان یک نرم‌افزار مستقل روی ویندوز ۱۱ یا ۱۰ نصب کنید تا بدون نوار مرورگر، با آیکون اختصاصی در منوی Start و دسترسی کامل آفلاین کار کند.
               </p>
@@ -307,36 +374,38 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void install()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] text-xs font-medium text-white hover:bg-[#172E6E] cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   <span>نصب مستقیم روی ویندوز</span>
                 </button>
               ) : (
-                <ol className="list-decimal pr-5 space-y-1.5 text-xs text-[#57534E]">
+                <ol className="list-decimal pr-5 space-y-1.5 text-xs text-[var(--text-secondary)]">
                   <li>در مرورگر Edge یا Chrome روی دکمه نصب در نوار آدرس بالا کلیک کنید.</li>
-                  <li>گزینه <strong>Install دانانما</strong> را تایید کنید تا میانبر دسکتاپ ساخته شود.</li>
+                  <li>
+                    گزینه <strong className="text-[var(--text-primary)]">Install دانانما</strong> را تایید کنید تا میانبر دسکتاپ ساخته شود.
+                  </li>
                 </ol>
               )}
             </div>
           )}
 
-          <div className="pt-4 border-t border-[#E5E0D5] grid grid-cols-3 gap-4 text-xs">
+          <div className="pt-4 border-t border-[var(--border-hairline)] grid grid-cols-3 gap-4 text-xs">
             <div>
-              <p className="text-[#78716C]">تعداد سوالات</p>
-              <p className="mt-1 text-lg font-bold text-[#1C1917] tabular-nums">
+              <p className="text-[var(--text-muted)]">تعداد سوالات</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
                 {formatPersianNumber(questions.length)}
               </p>
             </div>
             <div>
-              <p className="text-[#78716C]">کل نمایش‌ها</p>
-              <p className="mt-1 text-lg font-bold text-[#1C1917] tabular-nums">
+              <p className="text-[var(--text-muted)]">کل نمایش‌ها</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
                 {formatPersianNumber(totalExposures)}
               </p>
             </div>
             <div>
-              <p className="text-[#78716C]">کل پاسخ‌ها</p>
-              <p className="mt-1 text-lg font-bold text-[#1C1917] tabular-nums">
+              <p className="text-[var(--text-muted)]">کل پاسخ‌ها</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
                 {formatPersianNumber(meta.totalAnswered)}
               </p>
             </div>
@@ -344,23 +413,24 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
         </section>
 
         {/* Backup Export & Restore Panel */}
-        <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 space-y-5">
-          <div className="flex items-center gap-2.5 pb-3 border-b border-[#E5E0D5]">
-            <Database className="w-5 h-5 text-[#1E3A8A]" aria-hidden="true" />
-            <h2 className="font-serif text-lg font-bold text-[#1C1917]">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--card-shadow)]">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--border-hairline)]">
+            <Database className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
               خروجی و بازیابی دیتابیس دائمی
             </h2>
           </div>
 
-          <p className="text-xs leading-relaxed text-[#57534E]">
-            تمام سوالات، امتیازات، تعداد دفعات نمایش هر سوال و سابقه پاسخ‌های قبلی شما در دیتابیس محلی IndexedDB ذخیره می‌شوند و در فرمت استاندارد قابل ارتقا (Schema v{formatPersianNumber(CURRENT_SCHEMA_VERSION)}) قابل خروجی گرفتن هستند.
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+            تمام سوالات، امتیازات، تعداد دفعات نمایش هر سوال و سابقه پاسخ‌های قبلی شما در دیتابیس محلی IndexedDB ذخیره می‌شوند و در فرمت استاندارد قابل ارتقا (Schema v
+            {formatPersianNumber(CURRENT_SCHEMA_VERSION)}) قابل خروجی گرفتن هستند.
           </p>
 
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => void handleDownloadJsonBackup()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] text-xs font-medium text-white hover:bg-[#172E6E] cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>دانلود بکاپ کامل (JSON)</span>
@@ -369,23 +439,25 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadCsv}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
               <span>خروجی اکسل (CSV)</span>
             </button>
           </div>
 
-          <div className="pt-5 border-t border-[#E5E0D5] space-y-3">
-            <p className="text-xs font-semibold text-[#1C1917]">بازیابی از فایل بکاپ JSON</p>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#44403C]">
+          <div className="pt-5 border-t border-[var(--border-hairline)] space-y-3">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
+              بازیابی از فایل بکاپ JSON
+            </p>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)]">
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="radio"
                   name="restore-strategy"
                   checked={restoreStrategy === 'merge'}
                   onChange={() => setRestoreStrategy('merge')}
-                  className="accent-[#1E3A8A]"
+                  className="accent-[var(--accent)]"
                 />
                 <span>ادغام هوشمند (حفظ داده‌های فعلی و افزودن موارد جدید)</span>
               </label>
@@ -395,13 +467,13 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
                   name="restore-strategy"
                   checked={restoreStrategy === 'replace'}
                   onChange={() => setRestoreStrategy('replace')}
-                  className="accent-[#1E3A8A]"
+                  className="accent-[var(--accent)]"
                 />
                 <span>جایگزینی کامل</span>
               </label>
             </div>
 
-            <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#E5E0D5] bg-white text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer">
+            <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer">
               <Upload className="w-4 h-4" aria-hidden="true" />
               <span>انتخاب فایل بکاپ JSON و بازیابی</span>
               <input
@@ -417,8 +489,8 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
             <div
               className={`rounded-lg border px-4 py-3 text-xs ${
                 statusMessage.type === 'ok'
-                  ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#14532D]'
-                  : 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#991B1B]'
+                  ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                  : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
               }`}
             >
               {statusMessage.text}

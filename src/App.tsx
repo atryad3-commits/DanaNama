@@ -7,6 +7,7 @@ import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControls';
 import {QuizStage} from './components/QuizStage';
+import {useAppTheme} from './hooks/useTheme';
 import {
   DEFAULT_META,
   getAllQuestions,
@@ -32,6 +33,7 @@ import {formatPersianNumber} from './utils/importExport';
 type AppView = 'quiz' | 'catalog' | 'curate' | 'backup';
 
 export default function App() {
+  const {theme, setTheme} = useAppTheme();
   const [isReady, setIsReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<AppView>('quiz');
@@ -412,12 +414,12 @@ export default function App() {
 
   if (initError) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#FBF9F5]">
-        <div className="max-w-md rounded-xl border border-[#E5E0D5] bg-white p-6 text-center">
-          <h1 className="font-serif text-lg font-bold text-[#1C1917]">
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg-canvas)]">
+        <div className="max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center shadow-[var(--card-shadow)]">
+          <h1 className="font-serif text-lg font-bold text-[var(--text-primary)]">
             خطا در دسترسی به دیتابیس محلی
           </h1>
-          <p className="mt-2 text-sm text-[#57534E]">{initError}</p>
+          <p className="mt-2 text-sm text-[var(--text-secondary)]">{initError}</p>
         </div>
       </div>
     );
@@ -425,9 +427,9 @@ export default function App() {
 
   if (!isReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FBF9F5] text-[#57534E]">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <div className="flex items-center gap-2.5 text-sm">
-          <Loader2 className="w-4 h-4 animate-spin text-[#1E3A8A]" aria-hidden="true" />
+          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-ink)]" aria-hidden="true" />
           <span>در حال آماده‌سازی بانک دانش...</span>
         </div>
       </div>
@@ -436,14 +438,14 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
+      <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-[#E5E0D5] bg-[#FBF9F5]/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
         <div className="mx-auto max-w-[1200px] px-6 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => setActiveView('quiz')}
-            className="font-serif text-xl font-bold tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-serif text-xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             دانانما
           </button>
@@ -457,8 +459,8 @@ export default function App() {
               onClick={() => setActiveView('quiz')}
               className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                 activeView === 'quiz'
-                  ? 'border-[#1E3A8A] text-[#1C1917]'
-                  : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
+                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               آزمون تصادفی
@@ -468,8 +470,8 @@ export default function App() {
               onClick={() => setActiveView('catalog')}
               className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                 activeView === 'catalog'
-                  ? 'border-[#1E3A8A] text-[#1C1917]'
-                  : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
+                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               دسته‌بندی‌ها
@@ -479,8 +481,8 @@ export default function App() {
               onClick={() => setActiveView('curate')}
               className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                 activeView === 'curate'
-                  ? 'border-[#1E3A8A] text-[#1C1917]'
-                  : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
+                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               ارتقای بانک
@@ -490,8 +492,8 @@ export default function App() {
               onClick={() => setActiveView('backup')}
               className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                 activeView === 'backup'
-                  ? 'border-[#1E3A8A] text-[#1C1917]'
-                  : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
+                  ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               شبکه و پشتیبان
@@ -505,13 +507,13 @@ export default function App() {
       </header>
 
       {autoCurateBanner && (
-        <div className="border-b border-[#E5E0D5] bg-[#F3EFE7] px-6 py-2.5">
-          <div className="mx-auto max-w-[1200px] flex items-center justify-between gap-4 text-xs text-[#1C1917]">
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-6 py-2.5">
+          <div className="mx-auto max-w-[1200px] flex items-center justify-between gap-4 text-xs text-[var(--text-primary)]">
             <span>{autoCurateBanner}</span>
             <button
               type="button"
               onClick={() => setAutoCurateBanner(null)}
-              className="p-1 text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+              className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="بستن اعلان"
             >
               <X className="w-3.5 h-3.5" />
@@ -530,6 +532,8 @@ export default function App() {
             selectedDifficulty={selectedDifficulty}
             selectionMode={selectionMode}
             fallbackNotice={fallbackNotice}
+            theme={theme}
+            onChangeTheme={setTheme}
             onChangeCategory={handleChangeCategory}
             onChangeDifficulty={handleChangeDifficulty}
             onChangeMode={handleChangeMode}
@@ -567,6 +571,8 @@ export default function App() {
           <BackupSettingsView
             questions={questions}
             meta={meta}
+            theme={theme}
+            onChangeTheme={setTheme}
             onExportBackup={indexedDbRepository.exportBackup}
             onRestoreBackup={handleRestoreBackup}
             onRunNetworkSync={handleRunNetworkSync}
@@ -575,7 +581,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#E5E0D5] py-5 px-6 text-xs text-[#78716C]">
+      <footer className="border-t border-[var(--border-hairline)] py-5 px-6 text-xs text-[var(--text-muted)]">
         <div className="mx-auto max-w-[1200px] flex flex-wrap items-center justify-between gap-4">
           <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
           <span className="tabular-nums">
@@ -587,6 +593,8 @@ export default function App() {
       {isCommandPaletteOpen && (
         <CommandPaletteModal
           questions={questions}
+          theme={theme}
+          onChangeTheme={setTheme}
           onClose={() => setIsCommandPaletteOpen(false)}
           onNavigateView={(view) => setActiveView(view)}
           onStartFilteredQuiz={handleStartFilteredQuiz}

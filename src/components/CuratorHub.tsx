@@ -196,7 +196,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       if (parsed.isBackupPayload) {
         setImportMessage({
           type: 'err',
-          text: 'این فایل یک نسخه پشتیبان کامل دانانما است؛ لطفاً از بخش «پشتیبان و نصب» آن را بازیابی کنید.',
+          text: 'این فایل یک نسخه پشتیبان کامل دانانما است؛ لطفاً از بخش «شبکه و پشتیبان» آن را بازیابی کنید.',
         });
         return;
       }
@@ -218,39 +218,39 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-8 space-y-8">
       {/* Editorial Hero Split */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch rounded-xl border border-[#E5E0D5] bg-white overflow-hidden">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden shadow-[var(--card-shadow)]">
         <div className="lg:col-span-7 p-6 md:p-8 flex flex-col justify-between">
           <div>
-            <p className="text-xs font-semibold text-[#1E3A8A]">
+            <p className="text-xs font-semibold text-[var(--accent-ink)]">
               ارتقای مستمر گنجینه دانش · {formatPersianNumber(totalQuestions)} سوال فعال
             </p>
-            <h1 className="mt-2 font-serif text-2xl md:text-3xl font-bold text-[#1C1917] [text-wrap:balance]">
+            <h1 className="mt-2 font-serif text-2xl md:text-3xl font-bold text-[var(--text-primary)] [text-wrap:balance]">
               گردآوری سوالات با مدل‌های رایگان و منابع آزاد وب
             </h1>
-            <p className="mt-3 text-sm leading-[1.85] text-[#57534E]">
+            <p className="mt-3 text-sm leading-[1.85] text-[var(--text-secondary)]">
               برای ارتقای دائمی بانک سوالات، می‌توانید از ترکیب مدل‌های رایگان هوش مصنوعی (Gemini 3.5 Flash Lite و Gemini 4 Hydrogen)، ویکی‌پدیا فارسی زنده، پایگاه‌های جهانی Trivia، ثبت دستی و ورود فایل بهره ببرید.
             </p>
           </div>
 
-          <div className="mt-6 pt-5 border-t border-[#E5E0D5] flex flex-wrap items-center justify-between gap-4">
+          <div className="mt-6 pt-5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-4">
             <label className="inline-flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={meta.autoCurateEnabled}
                 onChange={(e) => void onToggleAutoCurate(e.target.checked)}
-                className="h-4 w-4 accent-[#1E3A8A] rounded cursor-pointer"
+                className="h-4 w-4 accent-[var(--accent)] rounded cursor-pointer"
               />
-              <span className="text-xs font-medium text-[#1C1917]">
+              <span className="text-xs font-medium text-[var(--text-primary)]">
                 ارتقای خودکار دوره‌ای هنگام اتصال به اینترنت (هر ۲۴ ساعت ۳ سوال تازه)
               </span>
             </label>
-            <span className="text-xs text-[#78716C] tabular-nums">
+            <span className="text-xs text-[var(--text-muted)] tabular-nums">
               آخرین ارتقای خودکار: {formatPersianDate(meta.lastAutoCurateAt)}
             </span>
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-[#F3EFE7] min-h-[220px]">
+        <div className="lg:col-span-5 bg-[var(--bg-subtle)] min-h-[220px]">
           {!bannerLoadError ? (
             <img
               src="/src/assets/images/encyclopedia_archive_banner_1797267129851.jpg"
@@ -261,8 +261,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
-              <Globe className="w-8 h-8 text-[#1E3A8A]" aria-hidden="true" />
-              <p className="mt-2 font-serif text-sm font-semibold text-[#1C1917]">
+              <Globe className="w-8 h-8 text-[var(--accent-ink)]" aria-hidden="true" />
+              <p className="mt-2 font-serif text-sm font-semibold text-[var(--text-primary)]">
                 آرشیو دانشنامه‌ای دانانما
               </p>
             </div>
@@ -271,14 +271,14 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       </section>
 
       {/* Curator Mode Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#F3EFE7] rounded-lg border border-[#E5E0D5] w-fit">
+      <div className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit">
         <button
           type="button"
           onClick={() => setActiveTab('web')}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'web'
-              ? 'bg-white text-[#1C1917] shadow-sm'
-              : 'text-[#57534E] hover:text-[#1C1917]'
+              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <Globe className="w-3.5 h-3.5" aria-hidden="true" />
@@ -289,8 +289,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           onClick={() => setActiveTab('manual')}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'manual'
-              ? 'bg-white text-[#1C1917] shadow-sm'
-              : 'text-[#57534E] hover:text-[#1C1917]'
+              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -301,8 +301,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           onClick={() => setActiveTab('import')}
           className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'import'
-              ? 'bg-white text-[#1C1917] shadow-sm'
-              : 'text-[#57534E] hover:text-[#1C1917]'
+              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -312,18 +312,21 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
       {/* Tab Content */}
       {activeTab === 'web' && (
-        <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8 space-y-5">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-5 shadow-[var(--card-shadow)]">
           <form onSubmit={handleRunWebCurate} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
               <div className="md:col-span-6">
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="curate-method">
+                <label
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  htmlFor="curate-method"
+                >
                   روش و مدل گردآوری
                 </label>
                 <select
                   id="curate-method"
                   value={curationMethod}
                   onChange={(e) => setCurationMethod(e.target.value as CurationMethod)}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-[#1C1917]"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   {METHOD_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -334,14 +337,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="web-cat">
+                <label
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  htmlFor="web-cat"
+                >
                   دسته‌بندی موضوعی
                 </label>
                 <select
                   id="web-cat"
                   value={webCategory}
                   onChange={(e) => setWebCategory(e.target.value as QuestionCategory | 'ALL')}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-[#1C1917]"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   <option value="ALL">همه موضوعات</option>
                   {Object.values(QuestionCategory).map((c) => (
@@ -353,14 +359,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="web-diff">
+                <label
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  htmlFor="web-diff"
+                >
                   سطح سختی هدف
                 </label>
                 <select
                   id="web-diff"
                   value={webDifficulty}
                   onChange={(e) => setWebDifficulty(e.target.value as DifficultyLevel | 'ALL')}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-[#1C1917]"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   <option value="ALL">همه سطوح (متنوع)</option>
                   {Object.values(DifficultyLevel).map((d) => (
@@ -373,14 +382,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             </div>
 
             {selectedMethodInfo && (
-              <p className="text-xs text-[#57534E] leading-relaxed">
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                 {selectedMethodInfo.hint}
               </p>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
               <div className="md:col-span-8">
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="web-topic">
+                <label
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  htmlFor="web-topic"
+                >
                   محور یا کلیدواژه دلخواه (اختیاری)
                 </label>
                 <input
@@ -389,19 +401,22 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   value={webTopic}
                   onChange={(e) => setWebTopic(e.target.value)}
                   placeholder="مثلاً: تاریخ ایران، اکتشافات فضایی، برندگان نوبل، شیمی"
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-[#1C1917] placeholder:text-[#78716C]"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5" htmlFor="web-count">
+                <label
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  htmlFor="web-count"
+                >
                   تعداد سوال
                 </label>
                 <select
                   id="web-count"
                   value={webCount}
                   onChange={(e) => setWebCount(Number(e.target.value))}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-[#1C1917]"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   <option value={3}>۳ سوال</option>
                   <option value={5}>۵ سوال</option>
@@ -413,7 +428,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 <button
                   type="submit"
                   disabled={isCurating || !isOnline}
-                  className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 text-xs font-medium text-white hover:bg-[#172E6E] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                  className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {isCurating ? (
                     <>
@@ -432,21 +447,21 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           </form>
 
           {!isOnline && (
-            <p className="text-xs text-[#92400E]">
+            <p className="text-xs text-[var(--warning-text)]">
               در حال حاضر اتصال اینترنت برقرار نیست؛ پس از اتصال، گردآوری وب فعال می‌شود.
             </p>
           )}
 
           {curateError && (
-            <div className="rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] leading-relaxed">
+            <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger-text)] leading-relaxed">
               {curateError}
             </div>
           )}
 
           {curateResult && (
-            <div className="pt-6 border-t border-[#E5E0D5] space-y-5">
+            <div className="pt-6 border-t border-[var(--border-hairline)] space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#15803D]">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--success-ink)]">
                   <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                   <span>
                     {formatPersianNumber(curateResult.added.length)} سوال جدید گردآوری و برای همیشه در دیتابیس ذخیره شد
@@ -459,8 +474,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               </div>
 
               {curateResult.groundingSources.length > 0 && (
-                <div className="text-xs text-[#57534E]">
-                  <p className="font-semibold text-[#1C1917] mb-1.5">منابع بررسی‌شده:</p>
+                <div className="text-xs text-[var(--text-secondary)]">
+                  <p className="font-semibold text-[var(--text-primary)] mb-1.5">منابع بررسی‌شده:</p>
                   <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                     {curateResult.groundingSources.map((src, i) => {
                       const safeHref = sanitizeHttpUrl(src.uri);
@@ -471,7 +486,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                           href={safeHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"
+                          className="inline-flex items-center gap-1 text-[var(--accent-ink)] hover:underline"
                         >
                           <span>{src.title || safeHref}</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -482,11 +497,11 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 </div>
               )}
 
-              <div className="divide-y divide-[#E5E0D5] rounded-lg border border-[#E5E0D5]">
+              <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] overflow-hidden">
                 {curateResult.added.map((q) => (
-                  <div key={q.id} className="p-4 bg-[#FBF9F5]">
-                    <div className="text-xs text-[#57534E] flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[#1E3A8A]">{q.category}</span>
+                  <div key={q.id} className="p-4 bg-[var(--bg-input)]">
+                    <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
                       <span aria-hidden="true">·</span>
                       <span>سطح {q.difficulty}</span>
                       <span aria-hidden="true">·</span>
@@ -498,10 +513,10 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                         </>
                       )}
                     </div>
-                    <p className="mt-1.5 font-serif text-base font-semibold text-[#1C1917] whitespace-pre-line">
+                    <p className="mt-1.5 font-serif text-base font-semibold text-[var(--text-primary)] whitespace-pre-line">
                       {q.questionText}
                     </p>
-                    <p className="mt-1 text-xs text-[#15803D]">
+                    <p className="mt-1 text-xs text-[var(--success-ink)]">
                       پاسخ صحیح: {q.options[q.correctIndex]}
                     </p>
                   </div>
@@ -513,15 +528,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       )}
 
       {activeTab === 'manual' && (
-        <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 shadow-[var(--card-shadow)]">
           <form onSubmit={handleManualSubmit} className="space-y-5 max-w-3xl">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5">دسته‌بندی</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  دسته‌بندی
+                </label>
                 <select
                   value={mCategory}
                   onChange={(e) => setMCategory(e.target.value as QuestionCategory)}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   {Object.values(QuestionCategory).map((c) => (
                     <option key={c} value={c}>
@@ -531,11 +548,13 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5">سطح سختی</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  سطح سختی
+                </label>
                 <select
                   value={mDifficulty}
                   onChange={(e) => setMDifficulty(e.target.value as DifficultyLevel)}
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
                 >
                   {Object.values(DifficultyLevel).map((d) => (
                     <option key={d} value={d}>
@@ -547,18 +566,20 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1.5">متن سوال</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                متن سوال
+              </label>
               <textarea
                 rows={2}
                 value={mQuestionText}
                 onChange={(e) => setMQuestionText(e.target.value)}
                 placeholder="صورت سوال چهارگزینه‌ای را بنویسید..."
-                className="w-full rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-3 text-sm"
+                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
 
             <div className="space-y-2.5">
-              <p className="text-xs font-medium text-[#44403C]">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">
                 چهار گزینه (گزینه صحیح را انتخاب کنید)
               </p>
               {mOptions.map((opt, idx) => (
@@ -569,7 +590,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     checked={mCorrectIndex === idx}
                     onChange={() => setMCorrectIndex(idx)}
                     aria-label={`انتخاب گزینه ${idx + 1} به‌عنوان پاسخ صحیح`}
-                    className="h-4 w-4 accent-[#15803D] cursor-pointer"
+                    className="h-4 w-4 accent-[var(--success)] cursor-pointer"
                   />
                   <input
                     type="text"
@@ -580,14 +601,14 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                       setMOptions(next);
                     }}
                     placeholder={`گزینه ${formatPersianNumber(idx + 1)}`}
-                    className="flex-1 h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                    className="flex-1 h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                   />
                 </div>
               ))}
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1.5">
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                 توضیح دانشنامه‌ای پاسخ (نمایش پس از انتخاب گزینه)
               </label>
               <textarea
@@ -595,23 +616,25 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 value={mExplanation}
                 onChange={(e) => setMExplanation(e.target.value)}
                 placeholder="توضیح کوتاه برای یادگیری عمیق‌تر..."
-                className="w-full rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-3 text-sm"
+                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5">نام منبع</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  نام منبع
+                </label>
                 <input
                   type="text"
                   value={mSourceName}
                   onChange={(e) => setMSourceName(e.target.value)}
                   placeholder="مثلاً: دانشنامه بریتانیکا / کتاب تاریخ"
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#44403C] mb-1.5">
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                   آدرس منبع (اختیاری)
                 </label>
                 <input
@@ -620,7 +643,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   value={mSourceUrl}
                   onChange={(e) => setMSourceUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-left"
+                  className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-left text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
             </div>
@@ -629,8 +652,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               <div
                 className={`rounded-lg border px-4 py-2.5 text-xs ${
                   manualMessage.type === 'ok'
-                    ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#14532D]'
-                    : 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#991B1B]'
+                    ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                    : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
                 }`}
               >
                 {manualMessage.text}
@@ -639,7 +662,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E3A8A] text-xs font-medium text-white hover:bg-[#172E6E] cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>ذخیره دائمی در بانک سوالات</span>
@@ -649,18 +672,18 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       )}
 
       {activeTab === 'import' && (
-        <section className="rounded-xl border border-[#E5E0D5] bg-white p-6 md:p-8 space-y-5">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-5 shadow-[var(--card-shadow)]">
           <div>
-            <h2 className="font-serif text-lg font-bold text-[#1C1917]">
+            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
               ورود دسته‌جمعی سوالات از فایل
             </h2>
-            <p className="mt-1 text-sm text-[#57534E] leading-relaxed">
+            <p className="mt-1 text-sm text-[var(--text-secondary)] leading-relaxed">
               می‌توانید فهرست سوالات خود را در قالب فایل <span className="font-mono">CSV</span> (سازگار با اکسل ویندوز) یا <span className="font-mono">JSON</span> بارگذاری کنید تا به‌صورت خودکار موارد غیرتکراری به دیتابیس اضافه شوند.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] text-xs font-medium text-white hover:bg-[#172E6E] cursor-pointer">
+            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer">
               <FileUp className="w-4 h-4" aria-hidden="true" />
               <span>انتخاب فایل JSON یا CSV</span>
               <input
@@ -679,7 +702,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   '"جغرافیا و ملل","پایتخت کشور ایسلند کدام شهر است؟","اسلو","ریکیاویک","هلسینکی","کپنهاگ",2,"ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.","Encyclopaedia Britannica","https://www.britannica.com/place/Reykjavik","آسان"\n';
                 downloadTextFile('dananama-sample.csv', sampleCsv, 'text/csv;charset=utf-8');
               }}
-              className="px-4 py-2.5 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+              className="px-4 py-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               دانلود فایل نمونه CSV
             </button>
@@ -689,8 +712,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             <div
               className={`rounded-lg border px-4 py-3 text-xs ${
                 importMessage.type === 'ok'
-                  ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#14532D]'
-                  : 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#991B1B]'
+                  ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                  : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
               }`}
             >
               {importMessage.text}

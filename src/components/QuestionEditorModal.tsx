@@ -161,7 +161,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-question-title"
@@ -170,10 +170,13 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         initial={{opacity: 0, y: 8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.16}}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#E5E0D5] bg-white p-6 shadow-xl"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E5E0D5]">
-          <h3 id="edit-question-title" className="font-serif text-lg font-bold text-[#1C1917]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
+          <h3
+            id="edit-question-title"
+            className="font-serif text-lg font-bold text-[var(--text-primary)]"
+          >
             تصحیح سوال، گزینه‌ها و پاسخ صحیح
           </h3>
           <div className="flex items-center gap-2">
@@ -181,7 +184,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               type="button"
               onClick={() => void handleFactCheck()}
               disabled={isChecking || !isOnline}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] text-xs font-medium text-[#1E3A8A] hover:bg-[#F3EFE7] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
               title="بررسی صحت پاسخ علامت‌گذاری‌شده از طریق جستجوی زنده وب"
             >
               {isChecking ? (
@@ -194,7 +197,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1 text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+              className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="بستن فرم ویرایش"
             >
               <X className="w-4 h-4" />
@@ -203,24 +206,29 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         </div>
 
         {factCheckError && (
-          <div className="mt-4 rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+          <div className="mt-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
             {factCheckError}
           </div>
         )}
 
         {factCheckResult && (
-          <div className="mt-4 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-4 space-y-2.5 text-xs">
+          <div className="mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-[#1C1917]">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 {factCheckResult.isCurrentCorrect ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-[#15803D]" aria-hidden="true" />
-                    <span className="text-[#15803D]">پاسخ فعلی با منابع وب هم‌خوانی دارد</span>
+                    <CheckCircle2
+                      className="w-4 h-4 text-[var(--success-ink)]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[var(--success-ink)]">
+                      پاسخ فعلی با منابع وب هم‌خوانی دارد
+                    </span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4 text-[#1E3A8A]" aria-hidden="true" />
-                    <span className="text-[#1E3A8A]">
+                    <Sparkles className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
+                    <span className="text-[var(--accent-ink)]">
                       پیشنهاد اصلاح: گزینه {formatPersianNumber(factCheckResult.suggestedCorrectIndex + 1)} («
                       {options[factCheckResult.suggestedCorrectIndex]}»)
                     </span>
@@ -231,14 +239,16 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               <button
                 type="button"
                 onClick={applyFactCheckSuggestion}
-                className="px-3 py-1 rounded-md bg-[#1E3A8A] text-white font-medium hover:bg-[#172E6E] cursor-pointer"
+                className="px-3 py-1 rounded-md bg-[var(--accent)] text-white font-medium hover:bg-[var(--accent-hover)] cursor-pointer"
               >
                 اعمال پیشنهاد در فرم
               </button>
             </div>
-            <p className="text-[#292524] leading-relaxed">{factCheckResult.verdictSummary}</p>
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              {factCheckResult.verdictSummary}
+            </p>
             {factCheckResult.groundingSources && factCheckResult.groundingSources.length > 0 && (
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#57534E]">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
                 <span>منابع وب:</span>
                 {factCheckResult.groundingSources.map((src, i) => {
                   const href = sanitizeHttpUrl(src.uri);
@@ -249,7 +259,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[#1E3A8A] hover:underline"
+                      className="inline-flex items-center gap-1 text-[var(--accent-ink)] hover:underline"
                     >
                       <span>{src.title || href}</span>
                       <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -264,11 +274,13 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1">دسته‌بندی موضوعی</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                دسته‌بندی موضوعی
+              </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as QuestionCategory)}
-                className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
               >
                 {Object.values(QuestionCategory).map((c) => (
                   <option key={c} value={c}>
@@ -278,11 +290,13 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1">سطح سختی</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                سطح سختی
+              </label>
               <select
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-                className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
               >
                 {Object.values(DifficultyLevel).map((d) => (
                   <option key={d} value={d}>
@@ -294,17 +308,19 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#44403C] mb-1">متن سوال</label>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+              متن سوال
+            </label>
             <textarea
               rows={2}
               value={questionText}
               onChange={(e) => setQuestionText(e.target.value)}
-              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-3 text-sm leading-relaxed"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] leading-relaxed"
             />
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-medium text-[#44403C]">
+            <p className="text-xs font-medium text-[var(--text-secondary)]">
               گزینه‌ها (گزینه صحیح را انتخاب نمایید)
             </p>
             {options.map((opt, idx) => (
@@ -315,7 +331,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                   checked={correctIndex === idx}
                   onChange={() => setCorrectIndex(idx)}
                   aria-label={`انتخاب گزینه ${idx + 1} به‌عنوان پاسخ صحیح`}
-                  className="h-4 w-4 accent-[#15803D] cursor-pointer"
+                  className="h-4 w-4 accent-[var(--success)] cursor-pointer"
                 />
                 <input
                   type="text"
@@ -326,52 +342,58 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                     setOptions(next);
                   }}
                   placeholder={`گزینه ${formatPersianNumber(idx + 1)}`}
-                  className="flex-1 h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                  className="flex-1 h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
             ))}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#44403C] mb-1">توضیح پاسخ</label>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+              توضیح پاسخ
+            </label>
             <textarea
               rows={2}
               value={explanation}
               onChange={(e) => setExplanation(e.target.value)}
-              className="w-full rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] p-3 text-sm leading-relaxed"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] leading-relaxed"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1">نام منبع</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                نام منبع
+              </label>
               <input
                 type="text"
                 value={sourceName}
                 onChange={(e) => setSourceName(e.target.value)}
-                className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm"
+                className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#44403C] mb-1">آدرس منبع</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                آدرس منبع
+              </label>
               <input
                 type="url"
                 dir="ltr"
                 value={sourceUrl}
                 onChange={(e) => setSourceUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full h-10 rounded-lg border border-[#E5E0D5] bg-[#FBF9F5] px-3 text-sm text-left"
+                className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-left text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
           </div>
 
           {question.answerHistory.length > 0 && (
-            <label className="flex items-center gap-2.5 text-xs text-[#44403C] pt-1 cursor-pointer">
+            <label className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)] pt-1 cursor-pointer">
               <input
                 type="checkbox"
                 checked={recalculatePast}
                 onChange={(e) => setRecalculatePast(e.target.checked)}
-                className="h-4 w-4 accent-[#1E3A8A]"
+                className="h-4 w-4 accent-[var(--accent)]"
               />
               <span>
                 بازمحاسبه وضعیت درست/نادرست پاسخ‌های قبلی این سوال بر اساس پاسخ صحیح اصلاح‌شده
@@ -380,23 +402,23 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
           )}
 
           {error && (
-            <div className="rounded-lg border border-[#B91C1C]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+            <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger-text)]">
               {error}
             </div>
           )}
 
-          <div className="pt-4 border-t border-[#E5E0D5] flex items-center justify-end gap-2">
+          <div className="pt-4 border-t border-[var(--border-hairline)] flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-[#44403C] bg-[#F3EFE7] rounded-lg hover:bg-[#E5E0D5] cursor-pointer"
+              className="px-4 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
             >
               انصراف
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1E3A8A] rounded-lg hover:bg-[#172E6E] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isSaving ? 'در حال ذخیره...' : 'ذخیره اصلاحات'}</span>

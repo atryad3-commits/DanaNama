@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Vazirmatn", system-ui, -apple-system, sans-serif;
@@ -6,11 +7,131 @@
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 
+:root {
+  color-scheme: light;
+  --bg-canvas: #F4F7FB;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EBF0F7;
+  --bg-subtle-hover: #E0E8F2;
+  --bg-input: #F8FAFC;
+  --border-hairline: #DCE3EE;
+  --header-bg: rgba(244, 247, 251, 0.92);
+
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+
+  --accent: #0369A1;
+  --accent-hover: #075985;
+  --accent-ink: #0369A1;
+  --accent-soft: rgba(3, 105, 161, 0.10);
+
+  --success: #059669;
+  --success-ink: #059669;
+  --success-text: #065F46;
+  --success-soft: #ECFDF5;
+  --success-border: rgba(5, 150, 105, 0.38);
+
+  --danger: #DC2626;
+  --danger-ink: #DC2626;
+  --danger-text: #991B1B;
+  --danger-soft: #FEF2F2;
+  --danger-border: rgba(220, 38, 38, 0.35);
+
+  --warning-text: #92400E;
+  --warning-soft: #FEF3C7;
+  --warning-border: rgba(217, 119, 6, 0.35);
+
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+html[data-theme="paper"] {
+  color-scheme: light;
+  --bg-canvas: #F8F4EC;
+  --bg-surface: #FFFDF9;
+  --bg-subtle: #EFE9DD;
+  --bg-subtle-hover: #E5DDD0;
+  --bg-input: #FAF7F0;
+  --border-hairline: #E2DAD0;
+  --header-bg: rgba(248, 244, 236, 0.92);
+
+  --text-primary: #1C1917;
+  --text-secondary: #57534E;
+  --text-muted: #78716C;
+
+  --accent: #0F766E;
+  --accent-hover: #115E59;
+  --accent-ink: #0F766E;
+  --accent-soft: rgba(15, 118, 110, 0.10);
+
+  --success: #15803D;
+  --success-ink: #15803D;
+  --success-text: #14532D;
+  --success-soft: #F0FDF4;
+  --success-border: rgba(21, 128, 61, 0.35);
+
+  --danger: #B91C1C;
+  --danger-ink: #B91C1C;
+  --danger-text: #7F1D1D;
+  --danger-soft: #FEF2F2;
+  --danger-border: rgba(185, 28, 28, 0.35);
+
+  --warning-text: #92400E;
+  --warning-soft: #FEF3C7;
+  --warning-border: rgba(217, 119, 6, 0.35);
+
+  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+}
+
+html.dark,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0B1120;
+  --bg-surface: #131C31;
+  --bg-subtle: #1C2842;
+  --bg-subtle-hover: #243352;
+  --bg-input: #0F172A;
+  --border-hairline: #263552;
+  --header-bg: rgba(11, 17, 32, 0.90);
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+
+  --accent: #0369A1;
+  --accent-hover: #0284C7;
+  --accent-ink: #38BDF8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+
+  --success: #059669;
+  --success-ink: #34D399;
+  --success-text: #A7F3D0;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --success-border: rgba(52, 211, 153, 0.35);
+
+  --danger: #DC2626;
+  --danger-ink: #F87171;
+  --danger-text: #FECACA;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.35);
+
+  --warning-text: #FDE68A;
+  --warning-soft: rgba(245, 158, 11, 0.16);
+  --warning-border: rgba(245, 158, 11, 0.38);
+
+  --card-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #FBF9F5;
-    color: #1C1917;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 160ms ease, color 160ms ease;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
   }
 
   .tabular-nums {

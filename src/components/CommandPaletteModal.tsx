@@ -1,11 +1,25 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowLeft, FolderOpen, Globe, Network, Play, Search, X} from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  FolderOpen,
+  Globe,
+  Moon,
+  Network,
+  Play,
+  Search,
+  Sun,
+  X,
+} from 'lucide-react';
 import {motion} from 'motion/react';
+import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {DifficultyLevel, KnowledgeQuestion, QuestionCategory} from '../types/knowledge';
 import {formatPersianNumber} from '../utils/importExport';
 
 interface CommandPaletteModalProps {
   questions: KnowledgeQuestion[];
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
   onNavigateView: (view: 'quiz' | 'catalog' | 'curate' | 'backup') => void;
   onStartFilteredQuiz: (
@@ -17,6 +31,8 @@ interface CommandPaletteModalProps {
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   questions,
+  theme,
+  onChangeTheme,
   onClose,
   onNavigateView,
   onStartFilteredQuiz,
@@ -54,9 +70,15 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       .slice(0, 8);
   }, [questions, trimmed]);
 
+  const renderThemeIcon = (id: AppTheme) => {
+    if (id === 'dark') return <Moon className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />;
+    if (id === 'paper') return <BookOpen className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />;
+    return <Sun className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />;
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-16 md:pt-24"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-16 md:pt-24"
       role="dialog"
       aria-modal="true"
       aria-label="جستجو و دسترسی سریع"
@@ -68,32 +90,34 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         initial={{opacity: 0, y: -8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.14}}
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[#E5E0D5] bg-white shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl"
       >
-        <div className="flex items-center gap-3 border-b border-[#E5E0D5] px-4 py-3">
-          <Search className="w-4 h-4 text-[#78716C] shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
+          <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="جستجو در سوالات، منابع، موضوعات یا بخش‌های برنامه..."
-            className="flex-1 bg-transparent text-sm text-[#1C1917] placeholder:text-[#78716C] focus:outline-none"
+            placeholder="جستجو در سوالات، منابع، موضوعات یا تغییر تم..."
+            className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             aria-label="بستن"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="max-h-[65vh] overflow-y-auto divide-y divide-[#F3EFE7] p-2">
+        <div className="max-h-[65vh] overflow-y-auto divide-y divide-[var(--border-hairline)] p-2">
           {/* Quick Navigation */}
           <div className="py-2 px-2">
-            <p className="text-[11px] font-semibold text-[#78716C] mb-1.5">بخش‌های اصلی برنامه</p>
+            <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
+              بخش‌های اصلی برنامه
+            </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <button
                 type="button"
@@ -101,9 +125,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('quiz');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
-                <Play className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <Play className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
                 <span>آزمون تصادفی</span>
               </button>
               <button
@@ -112,9 +136,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('catalog');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
                 <span>دسته‌بندی‌ها</span>
               </button>
               <button
@@ -123,9 +147,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('curate');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
-                <Globe className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <Globe className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
                 <span>ارتقای بانک</span>
               </button>
               <button
@@ -134,18 +158,42 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('backup');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
-                <Network className="w-3.5 h-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <Network className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
                 <span>شبکه و پشتیبان</span>
               </button>
+            </div>
+          </div>
+
+          {/* Quick Theme Switcher */}
+          <div className="py-2 px-2">
+            <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
+              تغییر سریع تم ظاهری
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {THEME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeTheme(opt.id)}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    theme === opt.id
+                      ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  {renderThemeIcon(opt.id)}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Quick Category Launch */}
           {matchingCategories.length > 0 && (
             <div className="py-2 px-2">
-              <p className="text-[11px] font-semibold text-[#78716C] mb-1.5">
+              <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
                 شروع سریع آزمون موضوعی
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
@@ -157,10 +205,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       onStartFilteredQuiz(cat, 'ALL');
                       onClose();
                     }}
-                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-[#1C1917] hover:bg-[#F3EFE7] cursor-pointer text-right"
+                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer text-right"
                   >
                     <span className="font-medium">{cat}</span>
-                    <ArrowLeft className="w-3.5 h-3.5 text-[#78716C]" aria-hidden="true" />
+                    <ArrowLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -169,11 +217,13 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
           {/* Direct Questions */}
           <div className="py-2 px-2">
-            <p className="text-[11px] font-semibold text-[#78716C] mb-1.5">
+            <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
               پرسش‌های بانک دانش ({formatPersianNumber(matchingQuestions.length)} مورد)
             </p>
             {matchingQuestions.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-[#78716C]">سوالی مطابق جستجو یافت نشد.</p>
+              <p className="px-2 py-3 text-xs text-[var(--text-muted)]">
+                سوالی مطابق جستجو یافت نشد.
+              </p>
             ) : (
               <div className="space-y-1">
                 {matchingQuestions.map((q) => (
@@ -184,17 +234,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       onPracticeQuestion(q);
                       onClose();
                     }}
-                    className="w-full flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-right hover:bg-[#FBF9F5] cursor-pointer"
+                    className="w-full flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-right hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-[#1C1917] truncate">
+                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {q.questionText}
                       </p>
-                      <p className="text-[11px] text-[#78716C] mt-0.5">
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
                         {q.category} · سطح {q.difficulty} · {formatPersianNumber(q.shownCount)} نمایش
                       </p>
                     </div>
-                    <Play className="w-3.5 h-3.5 text-[#1E3A8A] shrink-0" aria-hidden="true" />
+                    <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                   </button>
                 ))}
               </div>
