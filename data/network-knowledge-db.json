@@ -1,6 +1,1 @@
-{
-  "schemaVersion": 3,
-  "serverNodeId": "srv_b558b8db",
-  "lastUpdatedAt": null,
-  "questions": []
-}
+{"schemaVersion":4,"serverNodeId":"srv_b558b8db","lastUpdatedAt":null,"nextQuestionNumber":1,"questions":[]}

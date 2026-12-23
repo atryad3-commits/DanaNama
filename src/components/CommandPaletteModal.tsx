@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -16,7 +16,9 @@ import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {DifficultyLevel, KnowledgeQuestion, QuestionCategory} from '../types/knowledge';
 import {getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber} from '../utils/importExport';
+import {isExactQuestionCodeMatch, matchesQuestionCode} from '../utils/questionCode';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionCodeBadge} from './QuestionCodeBadge';
 
 interface CommandPaletteModalProps {
   questions: KnowledgeQuestion[];
@@ -54,7 +56,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const trimmed = query.trim().toLowerCase();
+  const deferredQuery = useDeferredValue(query);
+  const trimmedRaw = deferredQuery.trim();
+  const trimmed = trimmedRaw.toLowerCase();
 
   const matchingCategories = useMemo(() => {
     const all = Object.values(QuestionCategory);
@@ -64,13 +68,51 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const matchingQuestions = useMemo(() => {
     if (!trimmed) return questions.slice(0, 5);
-    return questions
-      .filter((q) => {
-        const hay = `${q.questionText} ${q.category} ${q.sourceName} ${q.options.join(' ')}`.toLowerCase();
-        return hay.includes(trimmed);
-      })
-      .slice(0, 8);
-  }, [questions, trimmed]);
+    const exactCodeMatches: KnowledgeQuestion[] = [];
+    const partialCodeMatches: KnowledgeQuestion[] = [];
+    const textMatches: KnowledgeQuestion[] = [];
+
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i];
+      if (isExactQuestionCodeMatch(q, trimmedRaw)) {
+        exactCodeMatches.push(q);
+        continue;
+      }
+      if (partialCodeMatches.length < 8 && matchesQuestionCode(q, trimmedRaw)) {
+        partialCodeMatches.push(q);
+        continue;
+      }
+      if (textMatches.length < 8) {
+        if (
+          q.questionText.toLowerCase().includes(trimmed) ||
+          q.category.toLowerCase().includes(trimmed) ||
+          q.sourceName.toLowerCase().includes(trimmed) ||
+          q.options[0].toLowerCase().includes(trimmed) ||
+          q.options[1].toLowerCase().includes(trimmed) ||
+          q.options[2].toLowerCase().includes(trimmed) ||
+          q.options[3].toLowerCase().includes(trimmed)
+        ) {
+          textMatches.push(q);
+        }
+      }
+      if (
+        exactCodeMatches.length >= 1 &&
+        partialCodeMatches.length + textMatches.length >= 8
+      ) {
+        break;
+      }
+    }
+
+    return [...exactCodeMatches, ...partialCodeMatches, ...textMatches].slice(0, 8);
+  }, [questions, trimmed, trimmedRaw]);
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && matchingQuestions.length > 0 && trimmed) {
+      e.preventDefault();
+      onPracticeQuestion(matchingQuestions[0]);
+      onClose();
+    }
+  };
 
   const renderThemeIcon = (id: AppTheme) => {
     if (id === 'dark') return <Moon className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />;
@@ -101,7 +143,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="جستجو در سوالات، منابع، موضوعات یا تغییر تم..."
+            onKeyDown={handleInputKeyDown}
+            placeholder="جستجو با کد (مثلاً DN-0012)، متن سوال، منبع یا تغییر تم..."
             className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
@@ -244,6 +287,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         {q.questionText}
                       </p>
                       <div className="text-[11px] text-[var(--text-muted)] mt-1 flex flex-wrap items-center gap-2">
+                        {q.code && (
+                          <QuestionCodeBadge code={q.code} compact={true} interactive={false} />
+                        )}
                         <span>{q.category}</span>
                         <DifficultyBadge
                           difficulty={q.difficulty}

@@ -394,26 +394,58 @@ export function compareQuestionFingerprints(
 
 export interface DuplicateIndex<T extends DuplicateCandidateInput> {
   byHash: Map<string, T>;
+  byToken: Map<string, number[]>;
+  byAnswer: Map<string, number[]>;
   entries: Array<{item: T; fp: QuestionFingerprint}>;
+}
+
+function indexEntryAt(
+  index: DuplicateIndex<any>,
+  entryIdx: number,
+  fp: QuestionFingerprint
+): void {
+  for (const tok of fp.coreTokens) {
+    let list = index.byToken.get(tok);
+    if (!list) {
+      list = [];
+      index.byToken.set(tok, list);
+    }
+    list.push(entryIdx);
+  }
+  if (fp.normalizedCorrectOption) {
+    let list = index.byAnswer.get(fp.normalizedCorrectOption);
+    if (!list) {
+      list = [];
+      index.byAnswer.set(fp.normalizedCorrectOption, list);
+    }
+    list.push(entryIdx);
+  }
 }
 
 export function buildDuplicateIndex<T extends DuplicateCandidateInput>(
   items: readonly T[]
 ): DuplicateIndex<T> {
-  const byHash = new Map<string, T>();
-  const entries: Array<{item: T; fp: QuestionFingerprint}> = [];
+  const index: DuplicateIndex<T> = {
+    byHash: new Map<string, T>(),
+    byToken: new Map<string, number[]>(),
+    byAnswer: new Map<string, number[]>(),
+    entries: [],
+  };
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     if (!item.questionText?.trim()) continue;
     const fp = computeQuestionFingerprint(item);
     if (!fp.hash) continue;
-    if (!byHash.has(fp.hash)) {
-      byHash.set(fp.hash, item);
+    if (!index.byHash.has(fp.hash)) {
+      index.byHash.set(fp.hash, item);
     }
-    entries.push({item, fp});
+    const idx = index.entries.length;
+    index.entries.push({item, fp});
+    indexEntryAt(index, idx, fp);
   }
 
-  return {byHash, entries};
+  return index;
 }
 
 export function addToDuplicateIndex<T extends DuplicateCandidateInput>(
@@ -425,7 +457,9 @@ export function addToDuplicateIndex<T extends DuplicateCandidateInput>(
     if (!index.byHash.has(fp.hash)) {
       index.byHash.set(fp.hash, item);
     }
+    const idx = index.entries.length;
     index.entries.push({item, fp});
+    indexEntryAt(index, idx, fp);
   }
   return fp;
 }
@@ -452,6 +486,37 @@ export function findDuplicateInIndex<T extends DuplicateCandidateInput>(
     };
   }
 
+  const totalEntries = index.entries.length;
+  if (totalEntries === 0) {
+    return {kind: 'none', score: 0, matchedItem: null, reason: '', answerMatches: false};
+  }
+
+  // Candidate pruning via inverted token + answer buckets:
+  // turns O(11,000) scans per lookup into O(k) checking only plausible neighbors.
+  const hitCounts = new Map<number, number>();
+  const maxTokenBucket = Math.max(120, Math.floor(totalEntries * 0.08));
+
+  if (fp.normalizedCorrectOption) {
+    const ansList = index.byAnswer.get(fp.normalizedCorrectOption);
+    if (ansList && ansList.length <= maxTokenBucket) {
+      for (let i = 0; i < ansList.length; i += 1) {
+        const idx = ansList[i];
+        hitCounts.set(idx, (hitCounts.get(idx) ?? 0) + 2);
+      }
+    }
+  }
+
+  for (const tok of fp.coreTokens) {
+    const tokList = index.byToken.get(tok);
+    if (!tokList || tokList.length > maxTokenBucket) continue;
+    for (let i = 0; i < tokList.length; i += 1) {
+      const idx = tokList[i];
+      hitCounts.set(idx, (hitCounts.get(idx) ?? 0) + 1);
+    }
+  }
+
+  // Only examine candidates sharing at least 2 core tokens OR exact answer (or >=1 token for very short stems)
+  const minHits = fp.coreTokens.size <= 2 ? 1 : 2;
   let best: DuplicateMatchResult<T> = {
     kind: 'none',
     score: 0,
@@ -460,7 +525,9 @@ export function findDuplicateInIndex<T extends DuplicateCandidateInput>(
     answerMatches: false,
   };
 
-  for (const entry of index.entries) {
+  for (const [entryIdx, hits] of hitCounts.entries()) {
+    if (hits < minHits) continue;
+    const entry = index.entries[entryIdx];
     if (options?.excludeId && entry.item.id === options.excludeId) continue;
     const res = compareQuestionFingerprints(fp, entry.fp);
     if (res.kind !== 'none' && res.score > best.score) {
@@ -502,7 +569,8 @@ export function hasDuplicateInternalOptions(options: readonly string[]): boolean
 }
 
 /**
- * Scans an existing bank and groups exact & high-similarity duplicate clusters using Union-Find.
+ * Scans an existing bank and groups exact & high-similarity duplicate clusters using
+ * inverted token/answer candidate pruning + Union-Find. Fast even at 11,000+ questions.
  */
 export function scanDuplicateGroups<
   T extends DuplicateCandidateInput & {
@@ -517,7 +585,42 @@ export function scanDuplicateGroups<
   const n = questions.length;
   if (n < 2) return [];
 
-  const fps = questions.map((q) => computeQuestionFingerprint(q));
+  const fps = new Array<QuestionFingerprint>(n);
+  const hashBuckets = new Map<string, number[]>();
+  const tokenBuckets = new Map<string, number[]>();
+  const answerBuckets = new Map<string, number[]>();
+
+  for (let i = 0; i < n; i += 1) {
+    const fp = computeQuestionFingerprint(questions[i]);
+    fps[i] = fp;
+    if (!fp.hash) continue;
+
+    let hb = hashBuckets.get(fp.hash);
+    if (!hb) {
+      hb = [];
+      hashBuckets.set(fp.hash, hb);
+    }
+    hb.push(i);
+
+    for (const tok of fp.coreTokens) {
+      let tb = tokenBuckets.get(tok);
+      if (!tb) {
+        tb = [];
+        tokenBuckets.set(tok, tb);
+      }
+      tb.push(i);
+    }
+
+    if (fp.normalizedCorrectOption) {
+      let ab = answerBuckets.get(fp.normalizedCorrectOption);
+      if (!ab) {
+        ab = [];
+        answerBuckets.set(fp.normalizedCorrectOption, ab);
+      }
+      ab.push(i);
+    }
+  }
+
   const parent = Array.from({length: n}, (_, i) => i);
   const edgeMaxScore = new Map<number, number>();
   const edgeHasExact = new Set<number>();
@@ -548,49 +651,54 @@ export function scanDuplicateGroups<
     }
   };
 
-  // Fast exact hash bucket pre-pass
-  const hashBuckets = new Map<string, number[]>();
-  for (let i = 0; i < n; i += 1) {
-    const h = fps[i].hash;
-    if (!h) continue;
-    const list = hashBuckets.get(h);
-    if (list) {
-      union(list[0], i, 1, true, 'متن سوال پس از نرمال‌سازی فارسی دقیقاً یکسان است.');
-      list.push(i);
-    } else {
-      hashBuckets.set(h, [i]);
+  // Pass 1: exact normalized hash buckets (O(N))
+  for (const list of hashBuckets.values()) {
+    if (list.length < 2) continue;
+    for (let k = 1; k < list.length; k += 1) {
+      union(list[0], list[k], 1, true, 'متن سوال پس از نرمال‌سازی فارسی دقیقاً یکسان است.');
     }
   }
 
-  // Pairwise similarity pass with quick token-intersection prefilter for speed
+  // Pass 2: inverted-index candidate pruning (avoids O(N^2) blowup on 11k+ questions)
+  const maxTokenBucket = Math.max(80, Math.floor(n * 0.03));
+  const maxAnswerBucket = Math.max(60, Math.floor(n * 0.02));
+  const compared = new Set<number>();
+
   for (let i = 0; i < n; i += 1) {
     const fpI = fps[i];
     if (!fpI.hash) continue;
-    for (let j = i + 1; j < n; j += 1) {
-      if (find(i) === find(j)) continue;
-      const fpJ = fps[j];
-      if (!fpJ.hash) continue;
+    const hitCounts = new Map<number, number>();
 
-      // Fast skip: if neither exact answer matches nor any core token is shared, skip trigram work
-      const ansSame =
-        Boolean(fpI.normalizedCorrectOption) &&
-        fpI.normalizedCorrectOption === fpJ.normalizedCorrectOption;
-      if (!ansSame && fpI.coreTokens.size > 0 && fpJ.coreTokens.size > 0) {
-        let shared = false;
-        const [s, l] =
-          fpI.coreTokens.size <= fpJ.coreTokens.size
-            ? [fpI.coreTokens, fpJ.coreTokens]
-            : [fpJ.coreTokens, fpI.coreTokens];
-        for (const tok of s) {
-          if (l.has(tok)) {
-            shared = true;
-            break;
-          }
+    if (fpI.normalizedCorrectOption) {
+      const ab = answerBuckets.get(fpI.normalizedCorrectOption);
+      if (ab && ab.length <= maxAnswerBucket) {
+        for (let k = 0; k < ab.length; k += 1) {
+          const j = ab[k];
+          if (j <= i) continue;
+          hitCounts.set(j, (hitCounts.get(j) ?? 0) + 2);
         }
-        if (!shared) continue;
       }
+    }
 
-      const cmp = compareQuestionFingerprints(fpI, fpJ);
+    for (const tok of fpI.coreTokens) {
+      const tb = tokenBuckets.get(tok);
+      if (!tb || tb.length > maxTokenBucket) continue;
+      for (let k = 0; k < tb.length; k += 1) {
+        const j = tb[k];
+        if (j <= i) continue;
+        hitCounts.set(j, (hitCounts.get(j) ?? 0) + 1);
+      }
+    }
+
+    const minHits = fpI.coreTokens.size <= 2 ? 1 : 2;
+    for (const [j, hits] of hitCounts.entries()) {
+      if (hits < minHits) continue;
+      if (find(i) === find(j)) continue;
+      const pairKey = i * n + j;
+      if (compared.has(pairKey)) continue;
+      compared.add(pairKey);
+
+      const cmp = compareQuestionFingerprints(fpI, fps[j]);
       if (cmp.kind !== 'none') {
         union(i, j, cmp.score, cmp.kind === 'exact', cmp.reason);
       }
@@ -600,15 +708,17 @@ export function scanDuplicateGroups<
   const clusters = new Map<number, T[]>();
   for (let i = 0; i < n; i += 1) {
     const root = find(i);
-    const list = clusters.get(root);
-    if (list) list.push(questions[i]);
-    else clusters.set(root, [questions[i]]);
+    let list = clusters.get(root);
+    if (!list) {
+      list = [];
+      clusters.set(root, list);
+    }
+    list.push(questions[i]);
   }
 
   const groups: DuplicateGroup<T>[] = [];
   for (const [root, items] of clusters.entries()) {
     if (items.length < 2) continue;
-    // Recommend keeping the richest record (most answers, most views, has media/sourceUrl/longer explanation)
     const scored = [...items].sort((a, b) => {
       const scoreItem = (q: T) =>
         (q.answerHistory?.length ?? 0) * 100 +

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Loader2, X} from 'lucide-react';
 import {MotionConfig} from 'motion/react';
 import {BackupSettingsView} from './components/BackupSettingsView';
@@ -29,6 +29,7 @@ import {
   UserKnowledgeMeta,
 } from './types/knowledge';
 import {formatPersianNumber} from './utils/importExport';
+import {findQuestionByCode, parseQuestionCodeFromHash} from './utils/questionCode';
 
 type AppView = 'quiz' | 'catalog' | 'curate' | 'backup';
 
@@ -285,12 +286,18 @@ export default function App() {
         setQuestions(initialQuestions);
         setMeta(initialMeta);
         setSelectionMode(initialMeta.preferredMode ?? QuizSelectionMode.Random);
+        const initialCode =
+          typeof window !== 'undefined' ? parseQuestionCodeFromHash(window.location.hash) : null;
+        const hashTarget = initialCode
+          ? findQuestionByCode(initialQuestions, initialCode)
+          : null;
         await presentQuestion(
           initialQuestions,
           [],
           'ALL',
           initialMeta.preferredMode ?? QuizSelectionMode.Random,
-          null
+          null,
+          hashTarget ?? undefined
         );
         setIsReady(true);
       } catch (err) {
@@ -306,6 +313,31 @@ export default function App() {
       cancelled = true;
     };
   }, [presentQuestion]);
+
+  // Direct link hash navigation (#q=DN-0001)
+  useEffect(() => {
+    if (!isReady) return;
+    const onHashChange = () => {
+      const code = parseQuestionCodeFromHash(window.location.hash);
+      if (!code) return;
+      const found = findQuestionByCode(questionsRef.current, code);
+      if (!found) {
+        setAutoCurateBanner(`سوالی با کد اختصاصی ${code} در بانک فعلی پیدا نشد.`);
+        return;
+      }
+      setActiveView('quiz');
+      void presentQuestion(
+        questionsRef.current,
+        [found.category],
+        found.difficulty,
+        selectionMode,
+        null,
+        found
+      );
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [isReady, presentQuestion, selectionMode]);
 
   // Automatic periodic curation when opted-in by user and interval elapsed
   useEffect(() => {
@@ -350,7 +382,10 @@ export default function App() {
     runWebCuration,
   ]);
 
-  const currentQuestion = questions.find((q) => q.id === currentQuestionId) ?? null;
+  const currentQuestion = useMemo(
+    () => questions.find((q) => q.id === currentQuestionId) ?? null,
+    [questions, currentQuestionId]
+  );
 
   const handleSelectAnswer = async (
     questionId: string,
@@ -724,6 +759,9 @@ export default function App() {
             onChangeTheme={setTheme}
             onExportBackup={indexedDbRepository.exportBackup}
             onRestoreBackup={handleRestoreBackup}
+            onListLocalSnapshots={indexedDbRepository.listLocalSnapshots}
+            onCreateLocalSnapshot={indexedDbRepository.createLocalSnapshot}
+            onDeleteLocalSnapshot={indexedDbRepository.deleteLocalSnapshot}
             onRunNetworkSync={handleRunNetworkSync}
             onToggleAutoSync={handleToggleAutoSync}
           />

@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 export enum QuestionCategory {
   History = 'تاریخ و تمدن',
@@ -92,6 +92,8 @@ export interface QuestionMedia {
 
 export interface KnowledgeQuestion {
   id: string;
+  code: string;
+  legacyCodes?: string[];
   hash: string;
   category: QuestionCategory;
   questionText: string;
@@ -115,6 +117,7 @@ export interface KnowledgeQuestion {
 }
 
 export interface NewQuestionInput {
+  code?: string;
   category: QuestionCategory;
   questionText: string;
   options: [string, string, string, string];
@@ -132,6 +135,7 @@ export interface UserKnowledgeMeta {
   id: 'primary';
   schemaVersion: number;
   deviceId: string;
+  nextQuestionNumber: number;
   totalScore: number;
   currentStreak: number;
   bestStreak: number;
@@ -152,8 +156,34 @@ export interface KnowledgeBackupPayload {
   exportedAt: string;
   appName: string;
   deviceId?: string;
+  source?: 'client' | 'server' | 'snapshot';
+  checksum?: string;
   meta: UserKnowledgeMeta;
   questions: KnowledgeQuestion[];
+}
+
+export interface LocalBackupSnapshot {
+  id: string;
+  label: string;
+  reason: 'manual' | 'auto-pre-restore';
+  createdAt: string;
+  schemaVersion: number;
+  activeQuestions: number;
+  totalQuestions: number;
+  sizeBytes: number;
+  payload: KnowledgeBackupPayload;
+}
+
+export interface ServerBackupSnapshotInfo {
+  id: string;
+  filename: string;
+  label: string;
+  reason: 'manual' | 'auto-pre-restore';
+  createdAt: string;
+  schemaVersion: number;
+  activeQuestions: number;
+  totalQuestions: number;
+  sizeBytes: number;
 }
 
 export interface SyncNodeInfo {

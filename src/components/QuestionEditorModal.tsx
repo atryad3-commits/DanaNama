@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useDeferredValue, useEffect, useMemo, useState} from 'react';
 import {AlertTriangle, CheckCircle2, ExternalLink, Globe, Loader2, Save, Sparkles, X} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useOnlineStatus} from '../hooks/usePWAInstall';
@@ -8,11 +8,16 @@ import {
   QuestionCategory,
   QuestionMedia,
 } from '../types/knowledge';
-import {findDuplicateMatch, hasDuplicateInternalOptions} from '../utils/deduplication';
+import {
+  buildDuplicateIndex,
+  findDuplicateInIndex,
+  hasDuplicateInternalOptions,
+} from '../utils/deduplication';
 import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber, sanitizeHttpUrl} from '../utils/importExport';
 import {sanitizeQuestionMedia} from '../utils/media';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionMediaEditor} from './QuestionMediaEditor';
 
 interface QuestionEditorModalProps {
@@ -71,27 +76,44 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  const deferredQuestionText = useDeferredValue(questionText);
+  const deferredOptions = useDeferredValue(options);
+
   const hasInternalDuplicateOpts = useMemo(
     () => hasDuplicateInternalOptions(options),
     [options]
   );
 
+  // Build inverted duplicate index once per question bank update instead of every keystroke
+  const bankDuplicateIndex = useMemo(
+    () => buildDuplicateIndex(existingQuestions),
+    [existingQuestions]
+  );
+
   const duplicateCheck = useMemo(() => {
-    const trimmed = questionText.trim();
+    const trimmed = deferredQuestionText.trim();
     if (trimmed.length < 5 || existingQuestions.length === 0) return null;
-    const match = findDuplicateMatch(
+    const match = findDuplicateInIndex(
       {
         id: question.id,
         questionText: trimmed,
-        options,
+        options: deferredOptions,
         correctIndex,
         category,
       },
-      existingQuestions,
+      bankDuplicateIndex,
       {excludeId: question.id}
     );
     return match.kind === 'none' ? null : match;
-  }, [questionText, options, correctIndex, category, existingQuestions, question.id]);
+  }, [
+    deferredQuestionText,
+    deferredOptions,
+    correctIndex,
+    category,
+    bankDuplicateIndex,
+    existingQuestions.length,
+    question.id,
+  ]);
 
   const isBlockedByDuplicate =
     hasInternalDuplicateOpts || duplicateCheck?.kind === 'exact';
@@ -217,12 +239,17 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         className="diff-card-accent w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
-          <h3
-            id="edit-question-title"
-            className="font-serif text-lg font-bold text-[var(--text-primary)]"
-          >
-            تصحیح سوال، گزینه‌ها و پاسخ صحیح
-          </h3>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3
+              id="edit-question-title"
+              className="font-serif text-lg font-bold text-[var(--text-primary)]"
+            >
+              تصحیح سوال، گزینه‌ها و پاسخ صحیح
+            </h3>
+            {question.code && (
+              <QuestionCodeBadge code={question.code} showCopyLink={true} />
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"

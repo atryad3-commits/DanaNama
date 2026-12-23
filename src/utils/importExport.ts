@@ -1,4 +1,5 @@
 import {
+  CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
@@ -6,6 +7,7 @@ import {
   QuestionCategory,
   QuestionMedia,
   QuestionOrigin,
+  QuizSelectionMode,
 } from '../types/knowledge';
 import {
   addToDuplicateIndex,
@@ -13,10 +15,16 @@ import {
   findDuplicateInIndex,
   hasDuplicateInternalOptions,
   normalizePersianText,
+  normalizeQuestionHash,
   toAsciiDigits,
 } from './deduplication';
 import {normalizeDifficultyLevel} from './difficulty';
 import {sanitizeQuestionMedia} from './media';
+import {
+  computeBackupChecksum,
+  normalizeQuestionCode,
+  parseQuestionCodeNumber,
+} from './questionCode';
 
 export function sanitizeHttpUrl(rawUrl: string | null | undefined): string | undefined {
   if (!rawUrl || typeof rawUrl !== 'string') return undefined;
@@ -74,6 +82,7 @@ function escapeCsvCell(value: string): string {
 
 export function questionsToCsv(questions: KnowledgeQuestion[]): string {
   const header = [
+    'code',
     'category',
     'questionText',
     'option1',
@@ -102,6 +111,7 @@ export function questionsToCsv(questions: KnowledgeQuestion[]): string {
         : '';
 
     return [
+      escapeCsvCell(q.code || ''),
       escapeCsvCell(q.category),
       escapeCsvCell(q.questionText),
       escapeCsvCell(q.options[0]),
@@ -128,6 +138,7 @@ export function questionsToCsv(questions: KnowledgeQuestion[]): string {
 
 export function buildSampleCsvContent(): string {
   const header = [
+    'code',
     'category',
     'questionText',
     'option1',
@@ -158,6 +169,7 @@ export function buildSampleCsvContent(): string {
 
   const rows = [
     [
+      '',
       'جغرافیا و ملل',
       'پایتخت کشور ایسلند کدام شهر است؟',
       'اسلو',
@@ -175,6 +187,7 @@ export function buildSampleCsvContent(): string {
       '',
     ],
     [
+      '',
       'فیزیک و شیمی',
       'در رابطه هم‌ارزی جرم و انرژی اینشتین، کمیت c بیانگر چیست؟',
       'شتاب گرانش',
@@ -192,6 +205,7 @@ export function buildSampleCsvContent(): string {
       '',
     ],
     [
+      '',
       'نجوم و فضا',
       'بر اساس نمودار مقایسه‌ای زیر، کدام سیاره بیشترین تعداد قمر شناخته‌شده را دارد؟',
       'زمین',
@@ -222,6 +236,7 @@ export function buildSampleCsvContent(): string {
 export function buildSampleJsonContent(): string {
   const sample = [
     {
+      code: '',
       category: QuestionCategory.Geography,
       difficulty: DifficultyLevel.Level2,
       questionText: 'پایتخت کشور ایسلند کدام شهر است؟',
@@ -232,6 +247,7 @@ export function buildSampleJsonContent(): string {
       sourceUrl: 'https://www.britannica.com/place/Reykjavik',
     },
     {
+      code: '',
       category: QuestionCategory.PhysicsChemistry,
       difficulty: DifficultyLevel.Level6,
       questionText: 'در معادله گرمای ویژه، اگر جرم و اختلاف دما دو برابر شوند، گرمای مبادله‌شده چند برابر می‌شود؟',
@@ -244,6 +260,7 @@ export function buildSampleJsonContent(): string {
       },
     },
     {
+      code: '',
       category: QuestionCategory.MathLogic,
       difficulty: DifficultyLevel.Level7,
       questionText: 'با توجه به نمودار تابع نمایش‌داده‌شده، کمینه مقدار تابع در کدام نقطه رخ می‌دهد؟',
@@ -479,10 +496,56 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       parsed &&
       typeof parsed === 'object' &&
       !Array.isArray(parsed) &&
-      'schemaVersion' in parsed &&
-      'questions' in parsed
+      'questions' in parsed &&
+      Array.isArray((parsed as {questions: unknown}).questions) &&
+      ('schemaVersion' in parsed || 'serverNodeId' in parsed)
     ) {
-      const backup = parsed as KnowledgeBackupPayload;
+      const obj = parsed as Record<string, unknown>;
+      const rawQuestions = obj.questions as KnowledgeQuestion[];
+      const hasClientMeta = Boolean(obj.meta && typeof obj.meta === 'object');
+      const schemaVersion =
+        typeof obj.schemaVersion === 'number' ? obj.schemaVersion : CURRENT_SCHEMA_VERSION;
+      const exportedAt =
+        typeof obj.exportedAt === 'string'
+          ? obj.exportedAt
+          : typeof obj.createdAt === 'string'
+            ? obj.createdAt
+            : typeof obj.lastUpdatedAt === 'string'
+              ? obj.lastUpdatedAt
+              : new Date().toISOString();
+
+      const backup: KnowledgeBackupPayload = hasClientMeta
+        ? (parsed as KnowledgeBackupPayload)
+        : {
+            schemaVersion,
+            exportedAt,
+            appName: 'دانانما',
+            source: obj.source === 'snapshot' ? 'snapshot' : 'server',
+            checksum: typeof obj.checksum === 'string' ? obj.checksum : undefined,
+            meta: {
+              id: 'primary',
+              schemaVersion,
+              totalScore: 0,
+              totalAnswered: 0,
+              totalCorrect: 0,
+              currentStreak: 0,
+              bestStreak: 0,
+              dailyGoal: 20,
+              nextQuestionNumber:
+                typeof obj.nextQuestionNumber === 'number' ? obj.nextQuestionNumber : 1,
+              autoCurateEnabled: false,
+              autoCurateIntervalHours: 24,
+              lastAutoCurateAt: null,
+              preferredMode: QuizSelectionMode.Random,
+              deviceId:
+                typeof obj.serverNodeId === 'string' ? obj.serverNodeId : 'server-snapshot',
+              networkSyncUrl: '',
+              autoNetworkSync: false,
+              lastSyncedAt: null,
+            },
+            questions: rawQuestions,
+          };
+
       return {
         isBackupPayload: true,
         backupPayload: backup,
@@ -585,11 +648,14 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
         chart: chartRes.chart,
       });
 
+      const rawCode = typeof obj.code === 'string' ? normalizeQuestionCode(obj.code) : '';
+
       drafts.push({
         rowNumber: i + 1,
         warnings,
         errors,
         input: {
+          code: rawCode || undefined,
           category: catRes.category,
           questionText: qText,
           options: paddedOptions,
@@ -641,11 +707,21 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       return cols[fallbackIdx] ?? '';
     };
 
-    const qText = getCol(['questiontext', 'question', 'سوال', 'متن سوال'], 1).trim();
-    const o1 = getCol(['option1', 'a', 'گزینه 1', 'گزینه۱'], 2).trim();
-    const o2 = getCol(['option2', 'b', 'گزینه 2', 'گزینه۲'], 3).trim();
-    const o3 = getCol(['option3', 'c', 'گزینه 3', 'گزینه۳'], 4).trim();
-    const o4 = getCol(['option4', 'd', 'گزینه 4', 'گزینه۴'], 5).trim();
+    const hasCodeCol = headers.includes('code') || headers.includes('کد') || headers.includes(normalizePersianText('کد سوال'));
+    const colOffset = hasCodeCol ? 1 : 0;
+
+    const getColWithOffset = (names: string[], legacyIdx: number) =>
+      getCol(names, legacyIdx + colOffset);
+
+    const rawCodeVal = hasCodeCol
+      ? normalizeQuestionCode(getCol(['code', 'کد', 'کد سوال'], 0))
+      : '';
+
+    const qText = getColWithOffset(['questiontext', 'question', 'سوال', 'متن سوال'], 1).trim();
+    const o1 = getColWithOffset(['option1', 'a', 'گزینه 1', 'گزینه۱'], 2).trim();
+    const o2 = getColWithOffset(['option2', 'b', 'گزینه 2', 'گزینه۲'], 3).trim();
+    const o3 = getColWithOffset(['option3', 'c', 'گزینه 3', 'گزینه۳'], 4).trim();
+    const o4 = getColWithOffset(['option4', 'd', 'گزینه 4', 'گزینه۴'], 5).trim();
     const paddedOptions: [string, string, string, string] = [o1, o2, o3, o4];
 
     if (qText.length < 5) {
@@ -657,23 +733,26 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       errors.push('دو یا چند گزینه درون این سوال تکراری هستند.');
     }
 
-    const cRes = parseCorrectIndex(getCol(['correctindex', 'correct', 'پاسخ', 'پاسخ صحیح'], 6), true);
+    const cRes = parseCorrectIndex(
+      getColWithOffset(['correctindex', 'correct', 'پاسخ', 'پاسخ صحیح'], 6),
+      true
+    );
     if (cRes.error) errors.push(cRes.error);
 
-    const catRaw = getCol(['category', 'دسته', 'دسته‌بندی', 'دسته بندی'], 0).trim();
+    const catRaw = getColWithOffset(['category', 'دسته', 'دسته‌بندی', 'دسته بندی'], 0).trim();
     const catRes = resolveImportedCategory(catRaw);
     if (catRes.warning) warnings.push(catRes.warning);
 
-    const diffRaw = getCol(['difficulty', 'سطح', 'سطح سختی'], 10).trim();
+    const diffRaw = getColWithOffset(['difficulty', 'سطح', 'سطح سختی'], 10).trim();
     const difficulty = normalizeDifficultyLevel(diffRaw, DifficultyLevel.Level5);
     if (!diffRaw) {
       warnings.push('سطح سختی خالی بود؛ سطح ۵ در نظر گرفته شد.');
     }
 
-    const formulaLatex = getCol(['formulalatex', 'formula', 'فرمول'], 11).trim();
-    const imageUrl = getCol(['imageurl', 'image', 'تصویر', 'شکل', 'لینک تصویر'], 12).trim();
-    const imageCaption = getCol(['imagecaption', 'caption', 'توضیح تصویر', 'کپشن'], 13).trim();
-    const chartJsonRaw = getCol(['chartjson', 'chart', 'نمودار'], 14).trim();
+    const formulaLatex = getColWithOffset(['formulalatex', 'formula', 'فرمول'], 11).trim();
+    const imageUrl = getColWithOffset(['imageurl', 'image', 'تصویر', 'شکل', 'لینک تصویر'], 12).trim();
+    const imageCaption = getColWithOffset(['imagecaption', 'caption', 'توضیح تصویر', 'کپشن'], 13).trim();
+    const chartJsonRaw = getColWithOffset(['chartjson', 'chart', 'نمودار'], 14).trim();
 
     const chartRes = parseOptionalChartJson(chartJsonRaw);
     if (chartRes.error) errors.push(chartRes.error);
@@ -694,13 +773,18 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       warnings,
       errors,
       input: {
+        code: rawCodeVal || undefined,
         category: catRes.category,
         questionText: qText,
         options: paddedOptions,
         correctIndex: cRes.index,
-        explanation: getCol(['explanation', 'توضیح', 'توضیح پاسخ'], 7).trim() || 'از فایل CSV وارد شده است.',
-        sourceName: getCol(['sourcename', 'source', 'منبع', 'نام منبع'], 8).trim() || 'فایل CSV کاربر',
-        sourceUrl: sanitizeHttpUrl(getCol(['sourceurl', 'url', 'آدرس منبع'], 9)),
+        explanation:
+          getColWithOffset(['explanation', 'توضیح', 'توضیح پاسخ'], 7).trim() ||
+          'از فایل CSV وارد شده است.',
+        sourceName:
+          getColWithOffset(['sourcename', 'source', 'منبع', 'نام منبع'], 8).trim() ||
+          'فایل CSV کاربر',
+        sourceUrl: sanitizeHttpUrl(getColWithOffset(['sourceurl', 'url', 'آدرس منبع'], 9)),
         difficulty,
         media: cleanMedia,
         origin: QuestionOrigin.Import,
@@ -831,3 +915,130 @@ export function analyzeImportedDrafts(
     },
   };
 }
+
+export interface BackupPreviewAnalysis {
+  schemaVersion: number;
+  exportedAt: string;
+  source: 'client' | 'server' | 'snapshot';
+  deviceId: string;
+  totalQuestions: number;
+  activeQuestions: number;
+  deletedQuestions: number;
+  mediaCount: number;
+  codeRange: {min: string; max: string} | null;
+  newCount: number;
+  mergeCount: number;
+  conflictCodeCount: number;
+  checksumStatus: 'valid' | 'mismatch' | 'missing';
+  warnings: string[];
+}
+
+export function analyzeBackupPayload(
+  payload: KnowledgeBackupPayload,
+  existingQuestions: KnowledgeQuestion[]
+): BackupPreviewAnalysis {
+  const warnings: string[] = [];
+  const items = Array.isArray(payload.questions) ? payload.questions : [];
+
+  const existingIds = new Set<string>();
+  const existingHashes = new Set<string>();
+  const existingCodes = new Set<string>();
+  for (const q of existingQuestions) {
+    existingIds.add(q.id);
+    existingHashes.add(q.hash);
+    if (q.code) existingCodes.add(q.code);
+  }
+
+  let activeQuestions = 0;
+  let deletedQuestions = 0;
+  let mediaCount = 0;
+  let newCount = 0;
+  let mergeCount = 0;
+  let conflictCodeCount = 0;
+  let minNum = Infinity;
+  let maxNum = -1;
+  let minCode = '';
+  let maxCode = '';
+
+  for (const q of items) {
+    if (!q || typeof q !== 'object') continue;
+    if (q.deletedAt) deletedQuestions += 1;
+    else activeQuestions += 1;
+
+    if (q.media && (q.media.formulaLatex || q.media.imageUrl || q.media.chart)) {
+      mediaCount += 1;
+    }
+
+    const normCode = normalizeQuestionCode(q.code);
+    if (normCode) {
+      const n = parseQuestionCodeNumber(normCode);
+      if (n !== null) {
+        if (n < minNum) {
+          minNum = n;
+          minCode = normCode;
+        }
+        if (n > maxNum) {
+          maxNum = n;
+          maxCode = normCode;
+        }
+      }
+    }
+
+    const hash = q.hash || normalizeQuestionHash(q.questionText || '');
+    const isMatch = existingIds.has(q.id) || existingHashes.has(hash);
+    if (isMatch) {
+      mergeCount += 1;
+    } else {
+      newCount += 1;
+      if (normCode && existingCodes.has(normCode)) {
+        conflictCodeCount += 1;
+      }
+    }
+  }
+
+  let checksumStatus: 'valid' | 'mismatch' | 'missing' = 'missing';
+  if (typeof payload.checksum === 'string' && payload.checksum.trim()) {
+    const computed = computeBackupChecksum(
+      items,
+      payload.schemaVersion ?? CURRENT_SCHEMA_VERSION
+    );
+    checksumStatus = computed === payload.checksum.trim() ? 'valid' : 'mismatch';
+    if (checksumStatus === 'mismatch') {
+      warnings.push('کد کنترلی (Checksum) فایل با محتوای سوالات مطابقت ندارد؛ احتمال دستکاری یا ناقص بودن فایل وجود دارد.');
+    }
+  } else {
+    warnings.push('این فایل فاقد کد کنترلی یکپارچگی است (احتمالاً از نسخه قدیمی‌تر یا خروجی سرور ساخته شده).');
+  }
+
+  if (payload.schemaVersion < CURRENT_SCHEMA_VERSION) {
+    warnings.push(
+      `نسخه اسکیما این پشتیبان قدیمی‌تر است (v${payload.schemaVersion}) و هنگام بازیابی به‌صورت خودکار به v${CURRENT_SCHEMA_VERSION} ارتقا داده می‌شود.`
+    );
+  }
+  if (conflictCodeCount > 0) {
+    warnings.push(
+      `${formatPersianNumber(conflictCodeCount)} سوال جدید دارای کد اختصاصی تکراری با سوالات فعلی هستند؛ در حالت ادغام کد جدید تخصیص می‌یابد.`
+    );
+  }
+  if (items.length === 0) {
+    warnings.push('هیچ سوالی در این فایل پشتیبان وجود ندارد.');
+  }
+
+  return {
+    schemaVersion: payload.schemaVersion ?? 1,
+    exportedAt: payload.exportedAt || '',
+    source: payload.source ?? 'client',
+    deviceId: payload.meta?.deviceId || 'نامشخص',
+    totalQuestions: items.length,
+    activeQuestions,
+    deletedQuestions,
+    mediaCount,
+    codeRange: minCode && maxCode ? {min: minCode, max: maxCode} : null,
+    newCount,
+    mergeCount,
+    conflictCodeCount,
+    checksumStatus,
+    warnings,
+  };
+}
+

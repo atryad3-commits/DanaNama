@@ -6,6 +6,7 @@ import {
   DifficultyLevel,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  LocalBackupSnapshot,
   NewQuestionInput,
   QuestionCategory,
   QuestionOrigin,
@@ -28,15 +29,23 @@ import {
 import {sanitizeHttpUrl} from '../utils/importExport';
 import {sanitizeQuestionMedia} from '../utils/media';
 import {
+  computeBackupChecksum,
+  computeNextSequenceNumber,
+  formatQuestionCode,
+  normalizeQuestionCode,
+} from '../utils/questionCode';
+import {
   cryptoRandomInt,
   cryptoShuffle,
   shuffleOptionsWithCorrectIndex,
 } from '../utils/random';
 
 const DB_NAME = 'dananama_knowledge_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_QUESTIONS = 'questions';
 const STORE_META = 'meta';
+const STORE_SNAPSHOTS = 'snapshots';
+const MAX_LOCAL_SNAPSHOTS = 6;
 
 function generateId(prefix = 'q'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -62,6 +71,7 @@ export const DEFAULT_META: UserKnowledgeMeta = {
   id: 'primary',
   schemaVersion: CURRENT_SCHEMA_VERSION,
   deviceId: 'local-node',
+  nextQuestionNumber: 1,
   totalScore: 0,
   currentStreak: 0,
   bestStreak: 0,
@@ -98,11 +108,12 @@ function openDatabase(): Promise<IDBDatabase> {
         const qStore = db.createObjectStore(STORE_QUESTIONS, {keyPath: 'id'});
         qStore.createIndex('category', 'category', {unique: false});
         qStore.createIndex('hash', 'hash', {unique: false});
+        qStore.createIndex('code', 'code', {unique: false});
         qStore.createIndex('shownCount', 'shownCount', {unique: false});
         qStore.createIndex('createdAt', 'createdAt', {unique: false});
         qStore.createIndex('updatedAt', 'updatedAt', {unique: false});
         qStore.createIndex('deletedAt', 'deletedAt', {unique: false});
-      } else if (oldVersion < 2 && tx) {
+      } else if (tx) {
         const qStore = tx.objectStore(STORE_QUESTIONS);
         if (!qStore.indexNames.contains('updatedAt')) {
           qStore.createIndex('updatedAt', 'updatedAt', {unique: false});
@@ -110,10 +121,17 @@ function openDatabase(): Promise<IDBDatabase> {
         if (!qStore.indexNames.contains('deletedAt')) {
           qStore.createIndex('deletedAt', 'deletedAt', {unique: false});
         }
+        if (!qStore.indexNames.contains('code')) {
+          qStore.createIndex('code', 'code', {unique: false});
+        }
       }
 
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, {keyPath: 'id'});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+        db.createObjectStore(STORE_SNAPSHOTS, {keyPath: 'id'});
       }
     };
 
@@ -173,11 +191,28 @@ function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
     changed = true;
   }
 
+  const normalizedCode = normalizeQuestionCode(raw.code);
+  if (raw.code && raw.code !== normalizedCode && normalizedCode) {
+    changed = true;
+  }
+
+  const cleanLegacy = Array.isArray(raw.legacyCodes)
+    ? Array.from(
+        new Set(
+          raw.legacyCodes
+            .map((c) => normalizeQuestionCode(c))
+            .filter((c): c is string => Boolean(c) && c !== normalizedCode)
+        )
+      )
+    : undefined;
+
   const cleanMedia = sanitizeQuestionMedia(raw.media);
 
   return {
     record: {
       ...raw,
+      code: normalizedCode ?? '',
+      legacyCodes: cleanLegacy && cleanLegacy.length > 0 ? cleanLegacy : undefined,
       hash,
       difficulty: normalizedDifficulty,
       sourceUrl: cleanSourceUrl,
@@ -189,6 +224,27 @@ function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
     },
     changed,
   };
+}
+
+function mergeLegacyCodes(
+  keepCode: string,
+  ...lists: Array<string | readonly string[] | undefined>
+): string[] | undefined {
+  const set = new Set<string>();
+  const normKeep = normalizeQuestionCode(keepCode) ?? keepCode;
+  for (const item of lists) {
+    if (!item) continue;
+    if (typeof item === 'string') {
+      const n = normalizeQuestionCode(item);
+      if (n && n !== normKeep) set.add(n);
+    } else {
+      for (const c of item) {
+        const n = normalizeQuestionCode(c);
+        if (n && n !== normKeep) set.add(n);
+      }
+    }
+  }
+  return set.size > 0 ? Array.from(set) : undefined;
 }
 
 export function mergeTwoQuestions(
@@ -215,9 +271,20 @@ export function mergeTwoQuestions(
   const latestShown =
     localLastShown >= remoteLastShown ? local.lastShownAt : remote.lastShownAt;
 
+  const preservedCode = normalizeQuestionCode(local.code) || normalizeQuestionCode(remote.code) || '';
+  const mergedLegacy = mergeLegacyCodes(
+    preservedCode,
+    local.code,
+    remote.code,
+    local.legacyCodes,
+    remote.legacyCodes
+  );
+
   return {
     ...primary,
     id: local.id, // Preserve local store key
+    code: preservedCode,
+    legacyCodes: mergedLegacy,
     hash: primary.hash || normalizeQuestionHash(primary.questionText),
     shownCount: Math.max(local.shownCount || 0, remote.shownCount || 0),
     lastShownAt: latestShown ?? null,
@@ -240,12 +307,22 @@ export async function initializeDatabase(): Promise<{
 
   const existingAll = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
 
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
+  let nextSeq =
+    typeof rawMeta?.nextQuestionNumber === 'number' && rawMeta.nextQuestionNumber >= 1
+      ? Math.trunc(rawMeta.nextQuestionNumber)
+      : 1;
+
+  const finalRecords: KnowledgeQuestion[] = [];
+
   if (existingAll.length === 0) {
     const now = new Date().toISOString();
     for (const seed of SEED_QUESTIONS) {
       const placed = shuffleOptionsWithCorrectIndex(seed.options, seed.correctIndex);
+      const code = formatQuestionCode(nextSeq++);
       const item: KnowledgeQuestion = {
         id: generateId('seed'),
+        code,
         hash: normalizeQuestionHash(seed.questionText),
         category: seed.category,
         questionText: seed.questionText.trim(),
@@ -267,15 +344,43 @@ export async function initializeDatabase(): Promise<{
         origin: seed.origin ?? QuestionOrigin.Seed,
       };
       qStore.put(item);
+      finalRecords.push(item);
     }
   } else {
-    // Seamless v1 -> v2 record migration preserving all user data
-    const existingHashes = new Set<string>();
-    for (const item of existingAll) {
+    // Seamless v1/v2/v3 -> v4 record migration with stable sequential DN-xxxx codes
+    const sortedExisting = [...existingAll].sort((a, b) => {
+      const tDiff = (a.createdAt || '').localeCompare(b.createdAt || '');
+      if (tDiff !== 0) return tDiff;
+      return (a.id || '').localeCompare(b.id || '');
+    });
+
+    const usedCodes = new Set<string>();
+    const migratedRecords: Array<{record: KnowledgeQuestion; changed: boolean}> = [];
+    for (const item of sortedExisting) {
       const migrated = upgradeQuestionShape(item, deviceId);
-      existingHashes.add(migrated.record.hash);
-      if (migrated.changed) {
-        qStore.put(migrated.record);
+      if (migrated.record.code && !usedCodes.has(migrated.record.code)) {
+        usedCodes.add(migrated.record.code);
+      } else {
+        migrated.record.code = '';
+      }
+      migratedRecords.push(migrated);
+    }
+
+    nextSeq = computeNextSequenceNumber(Array.from(usedCodes), nextSeq);
+
+    const existingHashes = new Set<string>();
+    for (const entry of migratedRecords) {
+      if (!entry.record.code) {
+        entry.record.code = formatQuestionCode(nextSeq++);
+        usedCodes.add(entry.record.code);
+        entry.changed = true;
+      }
+      existingHashes.add(entry.record.hash);
+      if (entry.changed) {
+        qStore.put(entry.record);
+      }
+      if (!entry.record.deletedAt) {
+        finalRecords.push(entry.record);
       }
     }
 
@@ -285,8 +390,10 @@ export async function initializeDatabase(): Promise<{
       const seedHash = normalizeQuestionHash(seed.questionText);
       if (!existingHashes.has(seedHash)) {
         const placed = shuffleOptionsWithCorrectIndex(seed.options, seed.correctIndex);
+        const code = formatQuestionCode(nextSeq++);
         const item: KnowledgeQuestion = {
           id: generateId('seed'),
+          code,
           hash: seedHash,
           category: seed.category,
           questionText: seed.questionText.trim(),
@@ -309,16 +416,17 @@ export async function initializeDatabase(): Promise<{
         };
         qStore.put(item);
         existingHashes.add(seedHash);
+        finalRecords.push(item);
       }
     }
   }
 
-  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
   const meta: UserKnowledgeMeta = {
     ...DEFAULT_META,
     ...rawMeta,
     id: 'primary',
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    nextQuestionNumber: nextSeq,
     dailyGoal:
       typeof rawMeta?.dailyGoal === 'number' && rawMeta.dailyGoal >= 1
         ? Math.min(200, Math.trunc(rawMeta.dailyGoal))
@@ -331,8 +439,8 @@ export async function initializeDatabase(): Promise<{
   mStore.put(meta);
 
   await txDone(tx);
-  const questions = await getAllQuestions();
-  return {questions, meta};
+  finalRecords.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return {questions: finalRecords, meta};
 }
 
 export async function getAllQuestions(): Promise<KnowledgeQuestion[]> {
@@ -500,19 +608,33 @@ export async function addQuestionsDeduplicated(
   const skipSimilar = options?.skipSimilar ?? true;
   const db = await openDatabase();
   const deviceId = getOrCreatePersistentDeviceId();
-  const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
+  const tx = db.transaction([STORE_QUESTIONS, STORE_META], 'readwrite');
   const store = tx.objectStore(STORE_QUESTIONS);
+  const mStore = tx.objectStore(STORE_META);
   const existing = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
 
   const byHash = new Map<string, KnowledgeQuestion>();
+  const usedCodes = new Set<string>();
   const activeExisting: KnowledgeQuestion[] = [];
   for (const item of existing) {
     const upgradedHash = normalizeQuestionHash(item.questionText);
     byHash.set(upgradedHash, item);
+    if (item.code) {
+      const nCode = normalizeQuestionCode(item.code);
+      if (nCode) usedCodes.add(nCode);
+    }
+    if (item.legacyCodes) {
+      for (const lc of item.legacyCodes) {
+        const nLc = normalizeQuestionCode(lc);
+        if (nLc) usedCodes.add(nLc);
+      }
+    }
     if (!item.deletedAt) {
       activeExisting.push({...item, hash: upgradedHash});
     }
   }
+  let nextSeq = computeNextSequenceNumber(Array.from(usedCodes), rawMeta?.nextQuestionNumber);
   const dupIndex = buildDuplicateIndex(activeExisting);
 
   const added: KnowledgeQuestion[] = [];
@@ -570,8 +692,22 @@ export async function addQuestionsDeduplicated(
         ? {options: cleanOptions, correctIndex: safeCorrectIndex}
         : shuffleOptionsWithIndex(cleanOptions, safeCorrectIndex);
 
+    const requestedCode = normalizeQuestionCode(input.code);
+    let assignedCode = existingItem?.code ? normalizeQuestionCode(existingItem.code) : null;
+    if (!assignedCode) {
+      if (requestedCode && !usedCodes.has(requestedCode)) {
+        assignedCode = requestedCode;
+      } else {
+        assignedCode = formatQuestionCode(nextSeq++);
+      }
+    }
+    usedCodes.add(assignedCode);
+    nextSeq = computeNextSequenceNumber([assignedCode], nextSeq);
+
     const record: KnowledgeQuestion = {
       id: existingItem ? existingItem.id : generateId('q'),
+      code: assignedCode,
+      legacyCodes: existingItem?.legacyCodes,
       hash,
       category: Object.values(QuestionCategory).includes(input.category)
         ? input.category
@@ -600,6 +736,17 @@ export async function addQuestionsDeduplicated(
     addToDuplicateIndex(dupIndex, record);
     store.put(record);
     added.push(record);
+  }
+
+  if (added.length > 0) {
+    mStore.put({
+      ...DEFAULT_META,
+      ...rawMeta,
+      id: 'primary',
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      nextQuestionNumber: nextSeq,
+      deviceId: rawMeta?.deviceId || deviceId,
+    });
   }
 
   await txDone(tx);
@@ -676,12 +823,11 @@ export async function correctQuestionRecord(
   }
 
   const nextHash = normalizeQuestionHash(updated.questionText);
-  const allRecords = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
-  const conflicting = allRecords.find(
-    (item) =>
-      !item.deletedAt &&
-      item.id !== updated.id &&
-      normalizeQuestionHash(item.questionText) === nextHash
+  const hashMatches = (await reqToPromise(
+    qStore.index('hash').getAll(nextHash)
+  )) as KnowledgeQuestion[];
+  const conflicting = hashMatches.find(
+    (item) => !item.deletedAt && item.id !== updated.id
   );
   if (conflicting) {
     throw new Error('متن جدید این سوال با یک سوال فعال دیگر در بانک کاملاً تکراری است.');
@@ -690,6 +836,8 @@ export async function correctQuestionRecord(
   const now = new Date().toISOString();
   const clean: KnowledgeQuestion = {
     ...updated,
+    code: existing?.code || updated.code || '',
+    legacyCodes: existing?.legacyCodes ?? updated.legacyCodes,
     difficulty: cleanDifficulty,
     questionText: updated.questionText.trim(),
     options: [
@@ -748,11 +896,23 @@ export async function mergeDuplicateQuestionRecords(
   let bestCuratedBy = keep.curatedBy;
   let maxRevision = keep.revision || 1;
   let removedCount = 0;
+  const absorbedLegacy = new Set<string>(keep.legacyCodes ?? []);
   const now = new Date().toISOString();
 
   for (const dupId of uniqueDupIds) {
     const dup = (await reqToPromise(store.get(dupId))) as KnowledgeQuestion | undefined;
     if (!dup || dup.deletedAt) continue;
+
+    if (dup.code && dup.code !== keep.code) {
+      const normDupCode = normalizeQuestionCode(dup.code);
+      if (normDupCode) absorbedLegacy.add(normDupCode);
+    }
+    if (dup.legacyCodes) {
+      for (const lc of dup.legacyCodes) {
+        const normLc = normalizeQuestionCode(lc);
+        if (normLc && normLc !== keep.code) absorbedLegacy.add(normLc);
+      }
+    }
 
     totalShown += dup.shownCount || 0;
     const dupShownMs = dup.lastShownAt ? Date.parse(dup.lastShownAt) || 0 : 0;
@@ -799,6 +959,7 @@ export async function mergeDuplicateQuestionRecords(
 
   const kept: KnowledgeQuestion = {
     ...keep,
+    legacyCodes: mergeLegacyCodes(keep.code, Array.from(absorbedLegacy)),
     hash: normalizeQuestionHash(keep.questionText),
     shownCount: totalShown,
     lastShownAt: latestShownIso,
@@ -846,16 +1007,24 @@ export async function applyRemoteSyncChanges(
 
   const db = await openDatabase();
   const deviceId = getOrCreatePersistentDeviceId();
-  const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
+  const tx = db.transaction([STORE_QUESTIONS, STORE_META], 'readwrite');
   const store = tx.objectStore(STORE_QUESTIONS);
+  const mStore = tx.objectStore(STORE_META);
   const existing = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
+  const rawMeta = (await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined;
 
   const byId = new Map<string, KnowledgeQuestion>();
   const byHash = new Map<string, KnowledgeQuestion>();
+  const usedCodes = new Set<string>();
   for (const item of existing) {
     byId.set(item.id, item);
     byHash.set(item.hash, item);
+    if (item.code) {
+      const nCode = normalizeQuestionCode(item.code);
+      if (nCode) usedCodes.add(nCode);
+    }
   }
+  let nextSeq = computeNextSequenceNumber(Array.from(usedCodes), rawMeta?.nextQuestionNumber);
 
   let inserted = 0;
   let merged = 0;
@@ -868,18 +1037,41 @@ export async function applyRemoteSyncChanges(
     const local = byId.get(remote.id) ?? byHash.get(remote.hash);
 
     if (!local) {
-      store.put(remote);
-      byId.set(remote.id, remote);
-      byHash.set(remote.hash, remote);
+      let codeToUse = normalizeQuestionCode(remote.code);
+      if (!codeToUse || usedCodes.has(codeToUse)) {
+        codeToUse = formatQuestionCode(nextSeq++);
+      }
+      usedCodes.add(codeToUse);
+      nextSeq = computeNextSequenceNumber([codeToUse], nextSeq);
+      const insertedRecord: KnowledgeQuestion = {
+        ...remote,
+        code: codeToUse,
+      };
+      store.put(insertedRecord);
+      byId.set(insertedRecord.id, insertedRecord);
+      byHash.set(insertedRecord.hash, insertedRecord);
       inserted += 1;
     } else {
       const combined = mergeTwoQuestions(local, remote);
+      if (!combined.code) {
+        combined.code = formatQuestionCode(nextSeq++);
+        usedCodes.add(combined.code);
+      }
       store.put(combined);
       byId.set(combined.id, combined);
       byHash.set(combined.hash, combined);
       merged += 1;
     }
   }
+
+  mStore.put({
+    ...DEFAULT_META,
+    ...rawMeta,
+    id: 'primary',
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    nextQuestionNumber: nextSeq,
+    deviceId: rawMeta?.deviceId || deviceId,
+  });
 
   await txDone(tx);
   return {inserted, merged};
@@ -1000,27 +1192,115 @@ export function selectNextQuestion(
   };
 }
 
-export async function exportFullBackup(): Promise<KnowledgeBackupPayload> {
+export async function exportFullBackup(
+  source: 'client' | 'snapshot' = 'client'
+): Promise<KnowledgeBackupPayload> {
   const [questions, meta] = await Promise.all([
     getAllQuestionsIncludingDeleted(),
     getMetaStats(),
   ]);
+  const checksum = computeBackupChecksum(questions, CURRENT_SCHEMA_VERSION);
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     appName: 'دانانما',
     deviceId: meta.deviceId,
+    source,
+    checksum,
     meta,
     questions,
   };
 }
 
+export async function listLocalSnapshots(): Promise<LocalBackupSnapshot[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+  const store = tx.objectStore(STORE_SNAPSHOTS);
+  const all = (await reqToPromise(store.getAll())) as LocalBackupSnapshot[];
+  await txDone(tx);
+  return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function createLocalSnapshot(
+  label?: string,
+  reason: 'manual' | 'auto-pre-restore' = 'manual'
+): Promise<LocalBackupSnapshot> {
+  const payload = await exportFullBackup('snapshot');
+  const activeQuestions = payload.questions.filter((q) => !q.deletedAt).length;
+  const serialized = JSON.stringify(payload);
+  const sizeBytes =
+    typeof Blob !== 'undefined'
+      ? new Blob([serialized]).size
+      : serialized.length;
+
+  const snapshot: LocalBackupSnapshot = {
+    id: generateId('snap'),
+    label:
+      label?.trim() ||
+      (reason === 'auto-pre-restore'
+        ? 'پشتیبان ایمنی خودکار پیش از بازیابی'
+        : `نقطه بازیابی دستی (${activeQuestions} سوال)`),
+    reason,
+    createdAt: new Date().toISOString(),
+    schemaVersion: payload.schemaVersion,
+    activeQuestions,
+    totalQuestions: payload.questions.length,
+    sizeBytes,
+    payload,
+  };
+
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+  const store = tx.objectStore(STORE_SNAPSHOTS);
+  store.put(snapshot);
+
+  const all = (await reqToPromise(store.getAll())) as LocalBackupSnapshot[];
+  if (all.length > MAX_LOCAL_SNAPSHOTS) {
+    const sorted = [...all].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const latestSafety = sorted.find((s) => s.reason === 'auto-pre-restore');
+    const keepIds = new Set<string>();
+    if (latestSafety) keepIds.add(latestSafety.id);
+    for (const item of sorted) {
+      if (keepIds.size >= MAX_LOCAL_SNAPSHOTS) break;
+      keepIds.add(item.id);
+    }
+    for (const item of sorted) {
+      if (!keepIds.has(item.id)) {
+        store.delete(item.id);
+      }
+    }
+  }
+
+  await txDone(tx);
+  return snapshot;
+}
+
+export async function deleteLocalSnapshot(snapshotId: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+  const store = tx.objectStore(STORE_SNAPSHOTS);
+  store.delete(snapshotId);
+  await txDone(tx);
+}
+
 export async function restoreFromBackup(
   payload: KnowledgeBackupPayload,
   strategy: 'merge' | 'replace'
-): Promise<{added: number; merged: number; total: number}> {
+): Promise<{added: number; merged: number; total: number; safetySnapshotId?: string}> {
   if (!payload || !Array.isArray(payload.questions)) {
     throw new Error('ساختار فایل پشتیبان معتبر نیست.');
+  }
+
+  let safetySnapshotId: string | undefined;
+  if (strategy === 'replace') {
+    const currentCount = (await getAllQuestionsIncludingDeleted()).length;
+    if (currentCount > 0) {
+      const safety = await createLocalSnapshot(
+        'پشتیبان ایمنی خودکار پیش از جایگزینی کامل',
+        'auto-pre-restore'
+      );
+      safetySnapshotId = safety.id;
+    }
   }
 
   const db = await openDatabase();
@@ -1034,49 +1314,94 @@ export async function restoreFromBackup(
 
   if (strategy === 'replace') {
     await reqToPromise(qStore.clear());
+    const usedCodes = new Set<string>();
+    let nextSeq = computeNextSequenceNumber([], payload.meta?.nextQuestionNumber);
+
     for (const q of payload.questions) {
+      if (!q || !q.questionText || !Array.isArray(q.options) || q.options.length !== 4) {
+        continue;
+      }
       const {record} = upgradeQuestionShape(q, deviceId);
-      qStore.put(record);
+      let assignedCode = normalizeQuestionCode(record.code);
+      if (!assignedCode || usedCodes.has(assignedCode)) {
+        assignedCode = formatQuestionCode(nextSeq++);
+      }
+      usedCodes.add(assignedCode);
+      nextSeq = computeNextSequenceNumber([assignedCode], nextSeq);
+      qStore.put({...record, code: assignedCode});
       added += 1;
     }
-    if (payload.meta) {
-      mStore.put({
-        ...DEFAULT_META,
-        ...payload.meta,
-        id: 'primary',
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-        deviceId,
-      });
-    }
+    const existingMeta =
+      ((await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined) ?? {};
+    mStore.put({
+      ...DEFAULT_META,
+      ...existingMeta,
+      ...(payload.meta ?? {}),
+      id: 'primary',
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      nextQuestionNumber: nextSeq,
+      deviceId,
+    });
   } else {
     const existing = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
+    const existingMeta =
+      ((await reqToPromise(mStore.get('primary'))) as Partial<UserKnowledgeMeta> | undefined) ?? {};
     const byHash = new Map<string, KnowledgeQuestion>();
+    const usedCodes = new Set<string>();
     for (const item of existing) {
-      byHash.set(item.hash, item);
+      byHash.set(normalizeQuestionHash(item.questionText), item);
+      if (item.code) {
+        const nCode = normalizeQuestionCode(item.code);
+        if (nCode) usedCodes.add(nCode);
+      }
     }
+    let nextSeq = computeNextSequenceNumber(
+      Array.from(usedCodes),
+      Math.max(existingMeta.nextQuestionNumber ?? 1, payload.meta?.nextQuestionNumber ?? 1)
+    );
 
     for (const rawIncoming of payload.questions) {
-      if (!rawIncoming.questionText || !Array.isArray(rawIncoming.options) || rawIncoming.options.length !== 4) {
+      if (!rawIncoming || !rawIncoming.questionText || !Array.isArray(rawIncoming.options) || rawIncoming.options.length !== 4) {
         continue;
       }
       const {record: incoming} = upgradeQuestionShape(rawIncoming, deviceId);
       const current = byHash.get(incoming.hash);
       if (!current) {
-        qStore.put(incoming);
-        byHash.set(incoming.hash, incoming);
+        let codeToUse = normalizeQuestionCode(incoming.code);
+        if (!codeToUse || usedCodes.has(codeToUse)) {
+          codeToUse = formatQuestionCode(nextSeq++);
+        }
+        usedCodes.add(codeToUse);
+        nextSeq = computeNextSequenceNumber([codeToUse], nextSeq);
+        const stored = {...incoming, code: codeToUse};
+        qStore.put(stored);
+        byHash.set(stored.hash, stored);
         added += 1;
       } else {
         const combined = mergeTwoQuestions(current, incoming);
+        if (!combined.code) {
+          combined.code = formatQuestionCode(nextSeq++);
+          usedCodes.add(combined.code);
+        }
         qStore.put(combined);
         byHash.set(combined.hash, combined);
         merged += 1;
       }
     }
+
+    mStore.put({
+      ...DEFAULT_META,
+      ...existingMeta,
+      id: 'primary',
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      nextQuestionNumber: nextSeq,
+      deviceId,
+    });
   }
 
   await txDone(tx);
   const finalList = await getAllQuestions();
-  return {added, merged, total: finalList.length};
+  return {added, merged, total: finalList.length, safetySnapshotId};
 }
 
 export const indexedDbRepository: IKnowledgeRepository = {
@@ -1093,4 +1418,7 @@ export const indexedDbRepository: IKnowledgeRepository = {
   softDeleteQuestion: deleteQuestionRecord,
   exportBackup: exportFullBackup,
   restoreBackup: restoreFromBackup,
+  listLocalSnapshots,
+  createLocalSnapshot,
+  deleteLocalSnapshot,
 };

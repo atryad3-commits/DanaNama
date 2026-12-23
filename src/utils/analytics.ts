@@ -51,66 +51,102 @@ export function computeKnowledgeAnalytics(
   const todayKey = toLocalDayKey(now);
 
   const dayLabelsMap = new Map<string, DailyActivityPoint>();
+  const startOfWindow = new Date(now);
+  startOfWindow.setHours(0, 0, 0, 0);
+  startOfWindow.setDate(startOfWindow.getDate() - 6);
+  const windowStartMs = startOfWindow.getTime();
+
+  const weekdayFormatter = new Intl.DateTimeFormat('fa-IR', {weekday: 'short'});
   for (let offset = 6; offset >= 0; offset -= 1) {
     const dt = new Date(now);
     dt.setDate(now.getDate() - offset);
     const key = toLocalDayKey(dt);
-    const label = new Intl.DateTimeFormat('fa-IR', {weekday: 'short'}).format(dt);
-    dayLabelsMap.set(key, {dateKey: key, label, total: 0, correct: 0});
+    dayLabelsMap.set(key, {
+      dateKey: key,
+      label: weekdayFormatter.format(dt),
+      total: 0,
+      correct: 0,
+    });
+  }
+
+  const allCategories = Object.values(QuestionCategory);
+  const catStatsMap = new Map<
+    QuestionCategory,
+    {total: number; seen: number; answers: number; correct: number}
+  >();
+  for (const cat of allCategories) {
+    catStatsMap.set(cat, {total: 0, seen: 0, answers: 0, correct: 0});
+  }
+
+  const allDifficulties = Object.values(DifficultyLevel);
+  const diffCountMap = new Map<DifficultyLevel, number>();
+  for (const d of allDifficulties) {
+    diffCountMap.set(d, 0);
   }
 
   let todayAnswered = 0;
   let todayCorrect = 0;
   let dueForSmartReviewCount = 0;
 
-  for (const q of questions) {
+  for (let i = 0; i < questions.length; i += 1) {
+    const q = questions[i];
     const history = q.answerHistory || [];
-    if (history.length > 0 && !history[0].isCorrect) {
-      dueForSmartReviewCount += 1;
-    } else if (q.shownCount === 0) {
+    const hLen = history.length;
+
+    if ((hLen > 0 && !history[0].isCorrect) || q.shownCount === 0) {
       dueForSmartReviewCount += 1;
     }
 
-    for (const ans of history) {
-      const parsed = new Date(ans.answeredAt);
-      if (Number.isNaN(parsed.getTime())) continue;
-      const key = toLocalDayKey(parsed);
-      if (key === todayKey) {
-        todayAnswered += 1;
-        if (ans.isCorrect) todayCorrect += 1;
+    const catStat = catStatsMap.get(q.category);
+    if (catStat) {
+      catStat.total += 1;
+      if (q.shownCount > 0) catStat.seen += 1;
+      catStat.answers += hLen;
+    }
+
+    const normDiff = normalizeDifficultyLevel(q.difficulty);
+    diffCountMap.set(normDiff, (diffCountMap.get(normDiff) ?? 0) + 1);
+
+    if (hLen > 0) {
+      let qCorrect = 0;
+      for (let j = 0; j < hLen; j += 1) {
+        const ans = history[j];
+        if (ans.isCorrect) qCorrect += 1;
+        const ts = Date.parse(ans.answeredAt);
+        if (!Number.isNaN(ts) && ts >= windowStartMs) {
+          const key = toLocalDayKey(new Date(ts));
+          if (key === todayKey) {
+            todayAnswered += 1;
+            if (ans.isCorrect) todayCorrect += 1;
+          }
+          const bucket = dayLabelsMap.get(key);
+          if (bucket) {
+            bucket.total += 1;
+            if (ans.isCorrect) bucket.correct += 1;
+          }
+        }
       }
-      const bucket = dayLabelsMap.get(key);
-      if (bucket) {
-        bucket.total += 1;
-        if (ans.isCorrect) bucket.correct += 1;
-      }
+      if (catStat) catStat.correct += qCorrect;
     }
   }
 
   const dailyGoal = Math.max(1, meta.dailyGoal || 10);
   const dailyGoalPercent = Math.min(100, Math.round((todayAnswered / dailyGoal) * 100));
 
-  const categoryMastery: CategoryMasteryPoint[] = Object.values(QuestionCategory).map((cat) => {
-    const items = questions.filter((q) => q.category === cat);
-    const seenQuestions = items.filter((q) => q.shownCount > 0).length;
-    let totalAnswers = 0;
-    let totalCorrect = 0;
-    for (const item of items) {
-      totalAnswers += item.answerHistory.length;
-      totalCorrect += item.answerHistory.filter((a) => a.isCorrect).length;
-    }
+  const categoryMastery: CategoryMasteryPoint[] = allCategories.map((cat) => {
+    const s = catStatsMap.get(cat)!;
     return {
       category: cat,
-      totalQuestions: items.length,
-      seenQuestions,
-      totalAnswers,
-      accuracy: totalAnswers > 0 ? Math.round((totalCorrect / totalAnswers) * 100) : null,
+      totalQuestions: s.total,
+      seenQuestions: s.seen,
+      totalAnswers: s.answers,
+      accuracy: s.answers > 0 ? Math.round((s.correct / s.answers) * 100) : null,
     };
   });
 
   const totalCount = questions.length || 1;
-  const difficultyDistribution = Object.values(DifficultyLevel).map((difficulty) => {
-    const count = questions.filter((q) => normalizeDifficultyLevel(q.difficulty) === difficulty).length;
+  const difficultyDistribution = allDifficulties.map((difficulty) => {
+    const count = diffCountMap.get(difficulty) ?? 0;
     return {
       difficulty,
       count,

@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useDeferredValue, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -37,7 +37,9 @@ import {
   formatPersianNumber,
   sanitizeHttpUrl,
 } from '../utils/importExport';
+import {findQuestionByCode, matchesQuestionCode} from '../utils/questionCode';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
 import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
@@ -76,25 +78,55 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [difficultyFilter, setDifficultyFilter] = useState<DifficultyLevel | 'ALL'>('ALL');
   const [originFilter, setOriginFilter] = useState<QuestionOrigin | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [codeJumpInput, setCodeJumpInput] = useState('');
+  const [codeJumpError, setCodeJumpError] = useState<string | null>(null);
   const [inspectingQuestion, setInspectingQuestion] = useState<KnowledgeQuestion | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<KnowledgeQuestion | null>(null);
 
   // Duplicate scanner & cleanup state
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
   const [scanGroups, setScanGroups] = useState<DuplicateGroup<KnowledgeQuestion>[] | null>(null);
   const [keepChoices, setKeepChoices] = useState<Record<string, string>>({});
   const [isMerging, setIsMerging] = useState(false);
   const [scanNotice, setScanNotice] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
-  const runDuplicateScan = (sourceQuestions: KnowledgeQuestion[] = questions) => {
-    const groups = scanDuplicateGroups(sourceQuestions);
-    const nextKeep: Record<string, string> = {};
-    for (const g of groups) {
-      nextKeep[g.id] = g.recommendedKeepId;
+  const handleJumpByCode = (e: React.FormEvent, mode: 'inspect' | 'quiz' = 'inspect') => {
+    e.preventDefault();
+    setCodeJumpError(null);
+    const trimmed = codeJumpInput.trim();
+    if (!trimmed) return;
+    const found = findQuestionByCode(questions, trimmed);
+    if (!found) {
+      setCodeJumpError(`سوالی با کد «${trimmed}» در بانک یافت نشد.`);
+      return;
     }
-    setScanGroups(groups);
-    setKeepChoices(nextKeep);
+    if (mode === 'quiz') {
+      onPracticeSingleQuestion(found);
+    } else {
+      setInspectingQuestion(found);
+    }
+  };
+
+  const runDuplicateScan = (sourceQuestions: KnowledgeQuestion[] = questions) => {
+    setIsScanning(true);
     setIsScannerOpen(true);
+    window.setTimeout(() => {
+      try {
+        const groups = scanDuplicateGroups(sourceQuestions);
+        const nextKeep: Record<string, string> = {};
+        for (const g of groups) {
+          nextKeep[g.id] = g.recommendedKeepId;
+        }
+        setScanGroups(groups);
+        setKeepChoices(nextKeep);
+      } finally {
+        setIsScanning(false);
+      }
+    }, 16);
   };
 
   const handleMergeGroup = async (group: DuplicateGroup<KnowledgeQuestion>) => {
@@ -197,51 +229,115 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   );
   const maxDayTotal = Math.max(1, ...analytics.last7Days.map((d) => d.total));
 
-  const categorySummaries = useMemo(() => {
-    return Object.values(QuestionCategory).map((cat) => {
-      const items = questions.filter((q) => q.category === cat);
-      const unseen = items.filter((q) => q.shownCount === 0).length;
-      const totalAnswers = items.reduce((acc, q) => acc + q.answerHistory.length, 0);
-      const totalCorrect = items.reduce(
-        (acc, q) => acc + q.answerHistory.filter((a) => a.isCorrect).length,
-        0
-      );
-      const accuracy = totalAnswers > 0 ? Math.round((totalCorrect / totalAnswers) * 100) : null;
-      return {category: cat, total: items.length, unseen, accuracy};
-    });
-  }, [questions]);
+  // Single O(N) pass for all 16 categories and 10 difficulty tiers (prevents 26 full scans on 11k+ banks)
+  const {categorySummaries, difficultySummaries} = useMemo(() => {
+    const catAcc = new Map<
+      QuestionCategory,
+      {total: number; unseen: number; answers: number; correct: number}
+    >();
+    for (const cat of Object.values(QuestionCategory)) {
+      catAcc.set(cat, {total: 0, unseen: 0, answers: 0, correct: 0});
+    }
 
-  const difficultySummaries = useMemo(() => {
-    return DIFFICULTY_LEVELS.map((diffMeta) => {
-      const items = questions.filter(
-        (q) => normalizeDifficultyLevel(q.difficulty) === diffMeta.value
-      );
-      const unseen = items.filter((q) => q.shownCount === 0).length;
-      const totalAnswers = items.reduce((acc, q) => acc + q.answerHistory.length, 0);
-      const totalCorrect = items.reduce(
-        (acc, q) => acc + q.answerHistory.filter((a) => a.isCorrect).length,
-        0
-      );
-      const accuracy = totalAnswers > 0 ? Math.round((totalCorrect / totalAnswers) * 100) : null;
-      return {meta: diffMeta, difficulty: diffMeta.value, total: items.length, unseen, accuracy};
+    const diffAcc = new Map<
+      DifficultyLevel,
+      {total: number; unseen: number; answers: number; correct: number}
+    >();
+    for (const d of DIFFICULTY_LEVELS) {
+      diffAcc.set(d.value, {total: 0, unseen: 0, answers: 0, correct: 0});
+    }
+
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i];
+      const historyLen = q.answerHistory.length;
+      let correctCount = 0;
+      for (let j = 0; j < historyLen; j += 1) {
+        if (q.answerHistory[j].isCorrect) correctCount += 1;
+      }
+      const isUnseen = q.shownCount === 0 ? 1 : 0;
+
+      const cBucket = catAcc.get(q.category);
+      if (cBucket) {
+        cBucket.total += 1;
+        cBucket.unseen += isUnseen;
+        cBucket.answers += historyLen;
+        cBucket.correct += correctCount;
+      }
+
+      const normDiff = normalizeDifficultyLevel(q.difficulty);
+      const dBucket = diffAcc.get(normDiff);
+      if (dBucket) {
+        dBucket.total += 1;
+        dBucket.unseen += isUnseen;
+        dBucket.answers += historyLen;
+        dBucket.correct += correctCount;
+      }
+    }
+
+    const categories = Object.values(QuestionCategory).map((cat) => {
+      const b = catAcc.get(cat)!;
+      return {
+        category: cat,
+        total: b.total,
+        unseen: b.unseen,
+        accuracy: b.answers > 0 ? Math.round((b.correct / b.answers) * 100) : null,
+      };
     });
+
+    const difficulties = DIFFICULTY_LEVELS.map((diffMeta) => {
+      const b = diffAcc.get(diffMeta.value)!;
+      return {
+        meta: diffMeta,
+        difficulty: diffMeta.value,
+        total: b.total,
+        unseen: b.unseen,
+        accuracy: b.answers > 0 ? Math.round((b.correct / b.answers) * 100) : null,
+      };
+    });
+
+    return {categorySummaries: categories, difficultySummaries: difficulties};
   }, [questions]);
 
   const filteredQuestions = useMemo(() => {
-    const qLower = searchQuery.trim().toLowerCase();
-    return questions.filter((q) => {
-      if (categoryFilter !== 'ALL' && q.category !== categoryFilter) return false;
-      if (difficultyFilter !== 'ALL' && normalizeDifficultyLevel(q.difficulty) !== difficultyFilter) {
-        return false;
+    const qRaw = deferredSearchQuery.trim();
+    const qLower = qRaw.toLowerCase();
+    const out: KnowledgeQuestion[] = [];
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i];
+      if (categoryFilter !== 'ALL' && q.category !== categoryFilter) continue;
+      if (
+        difficultyFilter !== 'ALL' &&
+        normalizeDifficultyLevel(q.difficulty) !== difficultyFilter
+      ) {
+        continue;
       }
-      if (originFilter !== 'ALL' && q.origin !== originFilter) return false;
+      if (originFilter !== 'ALL' && q.origin !== originFilter) continue;
       if (qLower) {
-        const hay = `${q.questionText} ${q.sourceName} ${q.explanation} ${q.options.join(' ')}`.toLowerCase();
-        if (!hay.includes(qLower)) return false;
+        const matchedCode = matchesQuestionCode(q, qRaw);
+        if (
+          !matchedCode &&
+          !q.questionText.toLowerCase().includes(qLower) &&
+          !q.sourceName.toLowerCase().includes(qLower) &&
+          !q.explanation.toLowerCase().includes(qLower) &&
+          !q.options[0].toLowerCase().includes(qLower) &&
+          !q.options[1].toLowerCase().includes(qLower) &&
+          !q.options[2].toLowerCase().includes(qLower) &&
+          !q.options[3].toLowerCase().includes(qLower)
+        ) {
+          continue;
+        }
       }
-      return true;
-    });
-  }, [questions, categoryFilter, difficultyFilter, originFilter, searchQuery]);
+      out.push(q);
+    }
+    return out;
+  }, [questions, categoryFilter, difficultyFilter, originFilter, deferredSearchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredQuestions.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedQuestions = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredQuestions.slice(start, start + pageSize);
+  }, [filteredQuestions, safePage, pageSize]);
 
   return (
     <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-10">
@@ -298,14 +394,19 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
             <button
               type="button"
+              disabled={isScanning}
               onClick={() => {
                 setScanNotice(null);
                 runDuplicateScan();
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ScanSearch className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
-              <span>بررسی و پاک‌سازی تکراری‌ها</span>
+              {isScanning ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-ink)]" aria-hidden="true" />
+              ) : (
+                <ScanSearch className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+              )}
+              <span>{isScanning ? 'در حال اسکن...' : 'بررسی و پاک‌سازی تکراری‌ها'}</span>
             </button>
 
             <button
@@ -454,7 +555,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </section>
 
       {/* Duplicate Scanner & Merge Panel */}
-      {isScannerOpen && scanGroups !== null && (
+      {isScannerOpen && (isScanning || scanGroups !== null) && (
         <section
           aria-label="بررسی و پاک‌سازی سوالات تکراری"
           className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] space-y-5"
@@ -519,7 +620,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
           )}
 
-          {scanGroups.length === 0 ? (
+          {isScanning ? (
+            <div className="flex items-center justify-center gap-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-4 py-8 text-sm text-[var(--text-secondary)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-ink)]" aria-hidden="true" />
+              <span>در حال بررسی سریع {formatPersianNumber(questions.length)} سوال برای کشف موارد تکراری...</span>
+            </div>
+          ) : !scanGroups || scanGroups.length === 0 ? (
             <div className="flex items-center gap-2.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-4 py-5 text-sm font-medium text-[var(--success-text)]">
               <CopyCheck className="w-5 h-5 text-[var(--success-ink)] shrink-0" aria-hidden="true" />
               <span>هیچ سوال تکراری یا بسیار مشابهی در بانک یافت نشد.</span>
@@ -586,6 +692,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                             />
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                                {item.code && (
+                                  <QuestionCodeBadge code={item.code} compact={true} />
+                                )}
                                 <span className="font-semibold text-[var(--accent-ink)]">
                                   {item.category}
                                 </span>
@@ -771,82 +880,144 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         </div>
       </section>
 
-      {/* Searchable Archive Table with Difficulty, Exposure Count & Last Answer */}
+      {/* Searchable Archive Table with Code Jump, Pagination, Difficulty & Exposure Count */}
       <section>
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
           <div>
             <h2 className="font-serif text-xl font-bold text-[var(--text-primary)]">
               آرشیو کامل سوالات و سوابق پاسخ
             </h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
-              نمایش {formatPersianNumber(filteredQuestions.length)} مورد از{' '}
-              {formatPersianNumber(questions.length)} سوال ذخیره‌شده در دیتابیس
+              نمایش {formatPersianNumber(pagedQuestions.length)} ردیف در این صفحه (مجموع منطبق:{' '}
+              {formatPersianNumber(filteredQuestions.length)} از {formatPersianNumber(questions.length)} سوال فعال)
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-[var(--text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="جستجو در متن سوال یا منبع..."
-                className="h-9 w-56 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pr-9 pl-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--accent-ink)]"
-              />
-            </div>
-
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as QuestionCategory | 'ALL')}
-              aria-label="فیلتر دسته در آرشیو"
-              className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+          {/* Direct Code Jump Box */}
+          <form onSubmit={(e) => handleJumpByCode(e, 'inspect')} className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              dir="ltr"
+              value={codeJumpInput}
+              onChange={(e) => {
+                setCodeJumpInput(e.target.value);
+                if (codeJumpError) setCodeJumpError(null);
+              }}
+              placeholder="DN-0012 یا ۱۲"
+              aria-label="پرش سریع با کد اختصاصی سوال"
+              className="h-9 w-36 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-mono text-left text-[var(--text-primary)] placeholder:text-[var(--text-muted)] placeholder:font-sans"
+            />
+            <button
+              type="submit"
+              className="h-9 px-3 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer whitespace-nowrap"
             >
-              <option value="ALL">همه موضوعات</option>
-              {Object.values(QuestionCategory).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={difficultyFilter}
-              onChange={(e) => setDifficultyFilter(e.target.value as DifficultyLevel | 'ALL')}
-              aria-label="فیلتر سطح سختی در آرشیو"
-              className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+              پرش با کد
+            </button>
+            <button
+              type="button"
+              onClick={(e) => handleJumpByCode(e, 'quiz')}
+              className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
             >
-              <option value="ALL">همه ۱۰ سطح سختی</option>
-              {DIFFICULTY_LEVELS.map((d) => (
-                <option key={d.value} value={d.value}>
-                  {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
-                </option>
-              ))}
-            </select>
+              شروع تمرین
+            </button>
+          </form>
+        </div>
 
-            <select
-              value={originFilter}
-              onChange={(e) => setOriginFilter(e.target.value as QuestionOrigin | 'ALL')}
-              aria-label="فیلتر نحوه ورود سوال"
-              className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
-            >
-              <option value="ALL">همه روش‌های گردآوری</option>
-              {Object.values(QuestionOrigin).map((org) => (
-                <option key={org} value={org}>
-                  {ORIGIN_LABEL[org]}
-                </option>
-              ))}
-            </select>
+        {codeJumpError && (
+          <div className="mt-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger-text)]">
+            {codeJumpError}
           </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <div className="relative">
+            <Search
+              className="w-4 h-4 text-[var(--text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="جستجو با کد، متن سوال یا منبع..."
+              className="h-9 w-60 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pr-9 pl-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--accent-ink)]"
+            />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value as QuestionCategory | 'ALL');
+              setCurrentPage(1);
+            }}
+            aria-label="فیلتر دسته در آرشیو"
+            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+          >
+            <option value="ALL">همه موضوعات</option>
+            {Object.values(QuestionCategory).map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={difficultyFilter}
+            onChange={(e) => {
+              setDifficultyFilter(e.target.value as DifficultyLevel | 'ALL');
+              setCurrentPage(1);
+            }}
+            aria-label="فیلتر سطح سختی در آرشیو"
+            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+          >
+            <option value="ALL">همه ۱۰ سطح سختی</option>
+            {DIFFICULTY_LEVELS.map((d) => (
+              <option key={d.value} value={d.value}>
+                {d.shortLabel} · {d.tierTitle} ({formatPersianNumber(d.basePoints)} امتیاز)
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={originFilter}
+            onChange={(e) => {
+              setOriginFilter(e.target.value as QuestionOrigin | 'ALL');
+              setCurrentPage(1);
+            }}
+            aria-label="فیلتر نحوه ورود سوال"
+            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+          >
+            <option value="ALL">همه روش‌های گردآوری</option>
+            {Object.values(QuestionOrigin).map((org) => (
+              <option key={org} value={org}>
+                {ORIGIN_LABEL[org]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            aria-label="تعداد ردیف در هر صفحه"
+            className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer mr-auto"
+          >
+            <option value={50}>۵۰ ردیف در صفحه</option>
+            <option value={100}>۱۰۰ ردیف در صفحه</option>
+            <option value={200}>۲۰۰ ردیف در صفحه</option>
+          </select>
         </div>
 
         <div className="mt-4 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--card-shadow)]">
           <table className="w-full text-right text-xs border-collapse">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
+                <th className="py-3 px-4 font-semibold whitespace-nowrap">کد</th>
                 <th className="py-3 px-4 font-semibold">پرسش و منبع</th>
                 <th className="py-3 px-4 font-semibold whitespace-nowrap">موضوع</th>
                 <th className="py-3 px-4 font-semibold whitespace-nowrap">سختی و امتیاز</th>
@@ -856,14 +1027,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
-              {filteredQuestions.length === 0 ? (
+              {pagedQuestions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-[var(--text-muted)]">
+                  <td colSpan={7} className="py-10 text-center text-sm text-[var(--text-muted)]">
                     سوالی با این فیلترها یافت نشد.
                   </td>
                 </tr>
               ) : (
-                filteredQuestions.map((q) => {
+                pagedQuestions.map((q) => {
                   const lastAns = q.answerHistory[0];
                   const diffMeta = getDifficultyMeta(q.difficulty);
                   return (
@@ -872,6 +1043,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       data-difficulty-level={diffMeta.level}
                       className="diff-row-accent hover:bg-[var(--bg-input)] transition-colors"
                     >
+                      <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                        <QuestionCodeBadge code={q.code} compact={true} />
+                      </td>
                       <td className="py-3.5 px-4 max-w-md">
                         <p className="font-medium text-sm text-[var(--text-primary)] line-clamp-2 leading-relaxed">
                           <MathRichText text={q.questionText} />
@@ -976,6 +1150,48 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] tabular-nums">
+            <span>
+              صفحه {formatPersianNumber(safePage)} از {formatPersianNumber(totalPages)} ({formatPersianNumber(filteredQuestions.length)} سوال منطبق)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage(1)}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                اول
+              </button>
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                قبلی
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                بعدی
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage(totalPages)}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                آخر
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Question Detail & Full History Modal */}
@@ -991,6 +1207,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           >
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
               <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                {inspectingQuestion.code && (
+                  <QuestionCodeBadge
+                    code={inspectingQuestion.code}
+                    showCopyLink={true}
+                  />
+                )}
                 <span className="font-semibold text-[var(--accent-ink)]">
                   {inspectingQuestion.category}
                 </span>
@@ -1003,6 +1225,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <span className="tabular-nums">
                   تعداد نمایش: {formatPersianNumber(inspectingQuestion.shownCount)} بار
                 </span>
+                {inspectingQuestion.legacyCodes && inspectingQuestion.legacyCodes.length > 0 && (
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    کدهای ادغام‌شده:{' '}
+                    <span dir="ltr" className="font-mono">
+                      {inspectingQuestion.legacyCodes.join(', ')}
+                    </span>
+                  </span>
+                )}
               </div>
               <button
                 type="button"

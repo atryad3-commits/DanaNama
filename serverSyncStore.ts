@@ -3,12 +3,21 @@ import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {normalizeQuestionHash} from './src/utils/deduplication';
+import {
+  computeBackupChecksum,
+  computeNextSequenceNumber,
+  formatQuestionCode,
+  normalizeQuestionCode,
+} from './src/utils/questionCode';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'network-knowledge-db.json');
+const BACKUPS_DIR = path.resolve(DATA_DIR, 'backups');
+const MAX_SERVER_BACKUPS = 20;
+const SNAPSHOT_ID_REGEX = /^srvsnap_[a-zA-Z0-9_-]{4,64}$/;
 
 export interface ServerAnswerRecord {
   id: string;
@@ -45,6 +54,8 @@ export interface ServerQuestionMedia {
 
 export interface ServerQuestionRecord {
   id: string;
+  code: string;
+  legacyCodes?: string[];
   hash: string;
   category: string;
   questionText: string;
@@ -72,7 +83,31 @@ interface NetworkDatabaseFile {
   schemaVersion: number;
   serverNodeId: string;
   lastUpdatedAt: string | null;
+  nextQuestionNumber: number;
+  checksum?: string;
   questions: ServerQuestionRecord[];
+}
+
+export interface ServerSnapshotMeta {
+  id: string;
+  label: string;
+  createdAt: string;
+  reason: 'manual' | 'auto-pre-restore';
+  schemaVersion: number;
+  totalQuestions: number;
+  activeQuestions: number;
+  sizeBytes: number;
+  checksum?: string;
+}
+
+interface ServerSnapshotFile extends NetworkDatabaseFile {
+  snapshotId: string;
+  label: string;
+  createdAt: string;
+  reason: 'manual' | 'auto-pre-restore';
+  totalQuestions: number;
+  activeQuestions: number;
+  source: 'snapshot';
 }
 
 let writeQueue: Promise<unknown> = Promise.resolve();
@@ -87,40 +122,139 @@ function normalizeHash(questionText: string): string {
   return normalizeQuestionHash(questionText);
 }
 
+function resolveSafeBackupPath(snapshotId: string): string {
+  if (!SNAPSHOT_ID_REGEX.test(snapshotId)) {
+    throw new Error('شناسه نسخه پشتیبان سرور معتبر نیست.');
+  }
+  const resolved = path.resolve(BACKUPS_DIR, `${snapshotId}.json`);
+  if (!resolved.startsWith(BACKUPS_DIR + path.sep)) {
+    throw new Error('مسیر فایل پشتیبان خارج از محدوده مجاز است.');
+  }
+  return resolved;
+}
+
+function mergeLegacyCodes(
+  primaryCode: string,
+  ...sources: Array<string | string[] | undefined>
+): string[] | undefined {
+  const set = new Set<string>();
+  for (const src of sources) {
+    if (!src) continue;
+    const list = Array.isArray(src) ? src : [src];
+    for (const item of list) {
+      const norm = normalizeQuestionCode(item);
+      if (norm && norm !== primaryCode) set.add(norm);
+    }
+  }
+  return set.size > 0 ? Array.from(set) : undefined;
+}
+
+function ensureSequentialCodes(
+  questions: ServerQuestionRecord[],
+  seedNextNumber?: number
+): {questions: ServerQuestionRecord[]; nextQuestionNumber: number; changed: boolean} {
+  let changed = false;
+  const used = new Set<string>();
+
+  const indexed = questions.map((q, idx) => ({q, idx}));
+  indexed.sort((a, b) => {
+    const tA = Date.parse(a.q.createdAt || '') || 0;
+    const tB = Date.parse(b.q.createdAt || '') || 0;
+    if (tA !== tB) return tA - tB;
+    return (a.q.id || '').localeCompare(b.q.id || '');
+  });
+
+  const out: ServerQuestionRecord[] = new Array(questions.length);
+  const existingCodes: string[] = [];
+
+  for (const entry of indexed) {
+    const normCode = normalizeQuestionCode(entry.q.code);
+    if (normCode && !used.has(normCode)) {
+      used.add(normCode);
+      existingCodes.push(normCode);
+    }
+  }
+
+  let nextSeq = computeNextSequenceNumber(existingCodes, seedNextNumber ?? 1);
+  const assignedSeen = new Set<string>();
+
+  for (const entry of indexed) {
+    const q = entry.q;
+    const normDiff = normalizeServerDifficulty(q.difficulty);
+    const normHash = normalizeHash(q.questionText);
+    const normCode = normalizeQuestionCode(q.code);
+    let finalCode = normCode;
+    let nextLegacy = q.legacyCodes;
+
+    if (!finalCode || assignedSeen.has(finalCode)) {
+      finalCode = formatQuestionCode(nextSeq++);
+      if (normCode && normCode !== finalCode) {
+        nextLegacy = mergeLegacyCodes(finalCode, q.legacyCodes, normCode);
+      }
+      changed = true;
+    }
+    assignedSeen.add(finalCode);
+
+    if (
+      normDiff !== q.difficulty ||
+      normHash !== q.hash ||
+      finalCode !== q.code ||
+      nextLegacy !== q.legacyCodes
+    ) {
+      changed = true;
+      out[entry.idx] = {
+        ...q,
+        difficulty: normDiff,
+        hash: normHash,
+        code: finalCode,
+        legacyCodes: nextLegacy,
+      };
+    } else {
+      out[entry.idx] = q;
+    }
+  }
+
+  if (nextSeq !== seedNextNumber) {
+    changed = true;
+  }
+
+  return {questions: out, nextQuestionNumber: nextSeq, changed};
+}
+
 async function readDbFile(): Promise<NetworkDatabaseFile> {
   await fs.mkdir(DATA_DIR, {recursive: true});
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as NetworkDatabaseFile;
+    const parsed = JSON.parse(raw) as Partial<NetworkDatabaseFile>;
     if (parsed && Array.isArray(parsed.questions)) {
-      let upgraded = parsed.schemaVersion !== 3;
-      const questions = parsed.questions.map((q) => {
-        const normalizedDiff = normalizeServerDifficulty(q.difficulty);
-        const normalizedH = normalizeHash(q.questionText);
-        if (normalizedDiff !== q.difficulty || normalizedH !== q.hash) {
-          upgraded = true;
-          return {...q, difficulty: normalizedDiff, hash: normalizedH};
-        }
-        return q;
-      });
-      if (upgraded) {
-        const nextDb: NetworkDatabaseFile = {
-          ...parsed,
-          schemaVersion: 3,
-          questions,
-        };
-        await writeDbFileAtomic(nextDb);
-        return nextDb;
+      const {questions, nextQuestionNumber, changed} = ensureSequentialCodes(
+        parsed.questions as ServerQuestionRecord[],
+        parsed.nextQuestionNumber
+      );
+      const needsUpgrade = parsed.schemaVersion !== 4 || changed;
+      const normalizedDb: NetworkDatabaseFile = {
+        schemaVersion: 4,
+        serverNodeId:
+          typeof parsed.serverNodeId === 'string' && parsed.serverNodeId
+            ? parsed.serverNodeId
+            : `srv_${crypto.randomUUID().slice(0, 8)}`,
+        lastUpdatedAt: parsed.lastUpdatedAt ?? null,
+        nextQuestionNumber,
+        questions,
+      };
+      if (needsUpgrade) {
+        await writeDbFileAtomic(normalizedDb);
       }
-      return parsed;
+      return normalizedDb;
     }
   } catch {
     // Initialize fresh server store if absent
   }
   const initial: NetworkDatabaseFile = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     serverNodeId: `srv_${crypto.randomUUID().slice(0, 8)}`,
     lastUpdatedAt: null,
+    nextQuestionNumber: 1,
     questions: [],
   };
   await writeDbFileAtomic(initial);
@@ -129,9 +263,116 @@ async function readDbFile(): Promise<NetworkDatabaseFile> {
 
 async function writeDbFileAtomic(data: NetworkDatabaseFile): Promise<void> {
   await fs.mkdir(DATA_DIR, {recursive: true});
-  const tmpFile = `${DB_FILE}.${process.pid}.tmp`;
-  await fs.writeFile(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(data), 'utf-8');
   await fs.rename(tmpFile, DB_FILE);
+}
+
+async function createSnapshotFileInternal(
+  db: NetworkDatabaseFile,
+  label: string,
+  reason: 'manual' | 'auto-pre-restore'
+): Promise<ServerSnapshotMeta> {
+  await fs.mkdir(BACKUPS_DIR, {recursive: true});
+  const createdAt = new Date().toISOString();
+  const stamp = createdAt.replace(/[:.]/g, '-').slice(0, 19);
+  const rand = crypto.randomUUID().slice(0, 6);
+  const id = `srvsnap_${stamp}_${rand}`;
+  const safeLabel = (label || (reason === 'auto-pre-restore' ? 'بکاپ ایمنی پیش از بازیابی سرور' : 'نسخه پشتیبان سرور'))
+    .trim()
+    .slice(0, 80);
+
+  const activeQuestions = db.questions.filter((q) => !q.deletedAt).length;
+  const checksum = computeBackupChecksum(db.questions, 4);
+
+  const payload: ServerSnapshotFile = {
+    snapshotId: id,
+    label: safeLabel,
+    createdAt,
+    reason,
+    source: 'snapshot',
+    schemaVersion: 4,
+    serverNodeId: db.serverNodeId,
+    lastUpdatedAt: db.lastUpdatedAt,
+    nextQuestionNumber: db.nextQuestionNumber,
+    totalQuestions: db.questions.length,
+    activeQuestions,
+    checksum,
+    questions: db.questions,
+  };
+
+  const serialized = JSON.stringify(payload);
+  const targetPath = resolveSafeBackupPath(id);
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  await fs.writeFile(tmpPath, serialized, 'utf-8');
+  await fs.rename(tmpPath, targetPath);
+
+  // Enforce retention cap (keep newest MAX_SERVER_BACKUPS)
+  try {
+    const existingList = await listBackupsInternal();
+    if (existingList.length > MAX_SERVER_BACKUPS) {
+      const toRemove = existingList.slice(MAX_SERVER_BACKUPS);
+      for (const old of toRemove) {
+        const oldPath = resolveSafeBackupPath(old.id);
+        await fs.unlink(oldPath).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+
+  return {
+    id,
+    label: safeLabel,
+    createdAt,
+    reason,
+    schemaVersion: 4,
+    totalQuestions: db.questions.length,
+    activeQuestions,
+    sizeBytes: Buffer.byteLength(serialized, 'utf-8'),
+    checksum,
+  };
+}
+
+async function listBackupsInternal(): Promise<ServerSnapshotMeta[]> {
+  await fs.mkdir(BACKUPS_DIR, {recursive: true});
+  const entries = await fs.readdir(BACKUPS_DIR);
+  const metas: ServerSnapshotMeta[] = [];
+
+  for (const name of entries) {
+    if (!name.endsWith('.json')) continue;
+    const id = name.slice(0, -5);
+    if (!SNAPSHOT_ID_REGEX.test(id)) continue;
+    const fullPath = resolveSafeBackupPath(id);
+    try {
+      const [stat, raw] = await Promise.all([fs.stat(fullPath), fs.readFile(fullPath, 'utf-8')]);
+      const parsed = JSON.parse(raw) as Partial<ServerSnapshotFile>;
+      const qCount = Array.isArray(parsed.questions) ? parsed.questions.length : 0;
+      const activeCount =
+        typeof parsed.activeQuestions === 'number'
+          ? parsed.activeQuestions
+          : Array.isArray(parsed.questions)
+            ? parsed.questions.filter((q) => !q.deletedAt).length
+            : 0;
+      metas.push({
+        id,
+        label: typeof parsed.label === 'string' && parsed.label ? parsed.label : id,
+        createdAt:
+          typeof parsed.createdAt === 'string' ? parsed.createdAt : stat.mtime.toISOString(),
+        reason: parsed.reason === 'auto-pre-restore' ? 'auto-pre-restore' : 'manual',
+        schemaVersion: typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 4,
+        totalQuestions:
+          typeof parsed.totalQuestions === 'number' ? parsed.totalQuestions : qCount,
+        activeQuestions: activeCount,
+        sizeBytes: stat.size,
+        checksum: typeof parsed.checksum === 'string' ? parsed.checksum : undefined,
+      });
+    } catch {
+      // Skip malformed/unreadable snapshot files
+    }
+  }
+
+  return metas.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 const ALLOWED_CATEGORIES = new Set([
@@ -296,7 +537,10 @@ function sanitizeServerMedia(raw: unknown): ServerQuestionMedia | undefined {
   return {formulaLatex, imageUrl, imageCaption, chart};
 }
 
-function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): ServerQuestionRecord | null {
+function sanitizeIncomingQuestion(
+  raw: unknown,
+  fallbackDeviceId: string
+): ServerQuestionRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const q = raw as Record<string, unknown>;
   const id = typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 100) : '';
@@ -310,7 +554,10 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
   }
 
   const correctIndex =
-    typeof q.correctIndex === 'number' && Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex <= 3
+    typeof q.correctIndex === 'number' &&
+    Number.isInteger(q.correctIndex) &&
+    q.correctIndex >= 0 &&
+    q.correctIndex <= 3
       ? q.correctIndex
       : 0;
 
@@ -337,7 +584,9 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
       correctIndex: safeCor,
       isCorrect: Boolean(hr.isCorrect),
       pointsEarned:
-        typeof hr.pointsEarned === 'number' && Number.isFinite(hr.pointsEarned) && hr.pointsEarned >= 0
+        typeof hr.pointsEarned === 'number' &&
+        Number.isFinite(hr.pointsEarned) &&
+        hr.pointsEarned >= 0
           ? Math.min(1000, Math.trunc(hr.pointsEarned))
           : 0,
       deviceId: typeof hr.deviceId === 'string' ? hr.deviceId.slice(0, 80) : undefined,
@@ -352,9 +601,16 @@ function sanitizeIncomingQuestion(raw: unknown, fallbackDeviceId: string): Serve
   const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : 'علوم و فناوری';
 
   const difficulty = normalizeServerDifficulty(q.difficulty);
+  const code = normalizeQuestionCode(typeof q.code === 'string' ? q.code : '') ?? '';
+  const legacyRaw = Array.isArray(q.legacyCodes)
+    ? q.legacyCodes.filter((c): c is string => typeof c === 'string').slice(0, 40)
+    : undefined;
+  const legacyCodes = mergeLegacyCodes(code, legacyRaw);
 
   return {
     id,
+    code,
+    legacyCodes,
     hash:
       typeof q.hash === 'string' && q.hash
         ? q.hash.slice(0, 2000)
@@ -421,15 +677,28 @@ function mergeServerRecords(
   const inLast = incoming.lastShownAt ? Date.parse(incoming.lastShownAt) : 0;
   const latestShown = exLast >= inLast ? existing.lastShownAt : incoming.lastShownAt;
 
+  const keptCode = existing.code || incoming.code;
+  const legacyCodes = mergeLegacyCodes(
+    keptCode,
+    existing.legacyCodes,
+    incoming.legacyCodes,
+    incoming.code
+  );
+  const legacyChanged =
+    (legacyCodes?.length ?? 0) !== (existing.legacyCodes?.length ?? 0);
+
   const changed =
     incomingWinsContent ||
     mergedHistory.length > existing.answerHistory.length ||
-    maxShown > existing.shownCount;
+    maxShown > existing.shownCount ||
+    legacyChanged;
 
   return {
     merged: {
       ...primary,
       id: existing.id,
+      code: keptCode,
+      legacyCodes,
       hash: primary.hash || normalizeHash(primary.questionText),
       shownCount: maxShown,
       lastShownAt: latestShown,
@@ -465,13 +734,18 @@ export async function exchangeServerSync(params: {
     const db = await readDbFile();
     const serverTime = new Date().toISOString();
 
-    const byId = new Map<string, ServerQuestionRecord>();
-    const byHash = new Map<string, ServerQuestionRecord>();
-    for (const q of db.questions) {
-      byId.set(q.id, q);
-      byHash.set(q.hash, q);
+    // O(1) lookup maps avoid quadratic scans on 11,000+ question banks
+    const indexById = new Map<string, number>();
+    const indexByHash = new Map<string, number>();
+    const usedCodes = new Set<string>();
+    for (let i = 0; i < db.questions.length; i += 1) {
+      const q = db.questions[i];
+      indexById.set(q.id, i);
+      indexByHash.set(q.hash, i);
+      if (q.code) usedCodes.add(q.code);
     }
 
+    let nextSeq = db.nextQuestionNumber || computeNextSequenceNumber(Array.from(usedCodes), 1);
     let acceptedOnServer = 0;
     let mergedOnServer = 0;
     let receivedFromClient = 0;
@@ -481,30 +755,46 @@ export async function exchangeServerSync(params: {
       if (!incoming) continue;
       receivedFromClient += 1;
 
-      const existing = byId.get(incoming.id) ?? byHash.get(incoming.hash);
-      if (!existing) {
+      const existingIdx = indexById.get(incoming.id) ?? indexByHash.get(incoming.hash);
+      if (existingIdx === undefined) {
+        let assignedCode = incoming.code;
+        let legacyCodes = incoming.legacyCodes;
+        if (!assignedCode || usedCodes.has(assignedCode)) {
+          const prevCode = assignedCode;
+          assignedCode = formatQuestionCode(nextSeq++);
+          if (prevCode && prevCode !== assignedCode) {
+            legacyCodes = mergeLegacyCodes(assignedCode, legacyCodes, prevCode);
+          }
+        }
+        usedCodes.add(assignedCode);
+
         const stored: ServerQuestionRecord = {
           ...incoming,
+          code: assignedCode,
+          legacyCodes,
           serverReceivedAt: serverTime,
         };
-        byId.set(stored.id, stored);
-        byHash.set(stored.hash, stored);
+        const newIdx = db.questions.length;
         db.questions.push(stored);
+        indexById.set(stored.id, newIdx);
+        indexByHash.set(stored.hash, newIdx);
         acceptedOnServer += 1;
       } else {
+        const existing = db.questions[existingIdx];
         const {merged, changed} = mergeServerRecords(existing, incoming, serverTime);
         if (changed) {
-          const idx = db.questions.findIndex((x) => x.id === existing.id);
-          if (idx !== -1) db.questions[idx] = merged;
-          byId.set(merged.id, merged);
-          byHash.set(merged.hash, merged);
+          db.questions[existingIdx] = merged;
+          indexById.set(merged.id, existingIdx);
+          indexByHash.set(merged.hash, existingIdx);
+          if (merged.code) usedCodes.add(merged.code);
           mergedOnServer += 1;
         }
       }
     }
 
-    if (acceptedOnServer > 0 || mergedOnServer > 0) {
+    if (acceptedOnServer > 0 || mergedOnServer > 0 || nextSeq !== db.nextQuestionNumber) {
       db.lastUpdatedAt = serverTime;
+      db.nextQuestionNumber = nextSeq;
       await writeDbFileAtomic(db);
     }
 
@@ -516,6 +806,11 @@ export async function exchangeServerSync(params: {
         })
       : db.questions;
 
+    let serverTotalQuestions = 0;
+    for (let i = 0; i < db.questions.length; i += 1) {
+      if (!db.questions[i].deletedAt) serverTotalQuestions += 1;
+    }
+
     return {
       serverNodeId: db.serverNodeId,
       serverTime,
@@ -526,12 +821,118 @@ export async function exchangeServerSync(params: {
         acceptedOnServer,
         mergedOnServer,
         sentToClient: remoteChanges.length,
-        serverTotalQuestions: db.questions.filter((q) => !q.deletedAt).length,
+        serverTotalQuestions,
       },
     };
   });
 }
 
 export async function exportServerSnapshot() {
-  return withLock(async () => readDbFile());
+  return withLock(async () => {
+    const db = await readDbFile();
+    return {
+      ...db,
+      source: 'server' as const,
+      exportedAt: new Date().toISOString(),
+      checksum: computeBackupChecksum(db.questions, db.schemaVersion),
+    };
+  });
 }
+
+export async function listServerBackups(): Promise<ServerSnapshotMeta[]> {
+  return withLock(async () => listBackupsInternal());
+}
+
+export async function createServerBackup(
+  label?: string,
+  reason: 'manual' | 'auto-pre-restore' = 'manual'
+): Promise<ServerSnapshotMeta> {
+  return withLock(async () => {
+    const db = await readDbFile();
+    return createSnapshotFileInternal(db, label || '', reason);
+  });
+}
+
+export async function readServerBackupFile(
+  snapshotId: string
+): Promise<{filename: string; content: string}> {
+  return withLock(async () => {
+    const targetPath = resolveSafeBackupPath(snapshotId);
+    const content = await fs.readFile(targetPath, 'utf-8');
+    return {filename: `${snapshotId}.json`, content};
+  });
+}
+
+export async function restoreServerBackup(snapshotId: string): Promise<{
+  restored: ServerSnapshotMeta;
+  safetyBackup: ServerSnapshotMeta;
+  totalQuestions: number;
+  activeQuestions: number;
+}> {
+  return withLock(async () => {
+    const targetPath = resolveSafeBackupPath(snapshotId);
+    const raw = await fs.readFile(targetPath, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<ServerSnapshotFile>;
+    if (!parsed || !Array.isArray(parsed.questions)) {
+      throw new Error('ساختار فایل پشتیبان سرور معتبر نیست.');
+    }
+
+    const currentDb = await readDbFile();
+    const safetyBackup = await createSnapshotFileInternal(
+      currentDb,
+      `بکاپ ایمنی پیش از بازیابی ${snapshotId}`,
+      'auto-pre-restore'
+    );
+
+    const serverTime = new Date().toISOString();
+    const sanitized: ServerQuestionRecord[] = [];
+    for (const item of parsed.questions) {
+      const clean = sanitizeIncomingQuestion(item, currentDb.serverNodeId);
+      if (clean) {
+        sanitized.push({...clean, serverReceivedAt: serverTime});
+      }
+    }
+
+    const {questions, nextQuestionNumber} = ensureSequentialCodes(
+      sanitized,
+      parsed.nextQuestionNumber
+    );
+
+    const nextDb: NetworkDatabaseFile = {
+      schemaVersion: 4,
+      serverNodeId: currentDb.serverNodeId,
+      lastUpdatedAt: serverTime,
+      nextQuestionNumber,
+      questions,
+    };
+
+    await writeDbFileAtomic(nextDb);
+    const activeQuestions = questions.filter((q) => !q.deletedAt).length;
+
+    return {
+      restored: {
+        id: snapshotId,
+        label: typeof parsed.label === 'string' && parsed.label ? parsed.label : snapshotId,
+        createdAt:
+          typeof parsed.createdAt === 'string' ? parsed.createdAt : serverTime,
+        reason: parsed.reason === 'auto-pre-restore' ? 'auto-pre-restore' : 'manual',
+        schemaVersion: 4,
+        totalQuestions: questions.length,
+        activeQuestions,
+        sizeBytes: Buffer.byteLength(raw, 'utf-8'),
+        checksum: typeof parsed.checksum === 'string' ? parsed.checksum : undefined,
+      },
+      safetyBackup,
+      totalQuestions: questions.length,
+      activeQuestions,
+    };
+  });
+}
+
+export async function deleteServerBackup(snapshotId: string): Promise<void> {
+  return withLock(async () => {
+    const targetPath = resolveSafeBackupPath(snapshotId);
+    await fs.unlink(targetPath);
+  });
+}
+

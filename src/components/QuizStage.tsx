@@ -55,6 +55,7 @@ import {
   saveSoundPreference,
 } from '../utils/soundEffects';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
 import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
@@ -316,7 +317,10 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   const accuracy =
     meta.totalAnswered > 0 ? Math.round((meta.totalCorrect / meta.totalAnswered) * 100) : 0;
 
-  const unseenCount = questions.filter((q) => q.shownCount === 0).length;
+  const unseenCount = useMemo(
+    () => questions.reduce((acc, q) => acc + (q.shownCount === 0 ? 1 : 0), 0),
+    [questions]
+  );
 
   const priorHistory = currentQuestion
     ? latestResult
@@ -725,6 +729,13 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-3">
+                  {currentQuestion.code && (
+                    <QuestionCodeBadge
+                      code={currentQuestion.code}
+                      compact={isFocusMode}
+                      showCopyLink={!isFocusMode}
+                    />
+                  )}
                   <span className="font-semibold text-[var(--accent-ink)]">
                     {currentQuestion.category}
                   </span>

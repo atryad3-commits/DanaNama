@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -27,7 +27,11 @@ import {
   QuestionOrigin,
   UserKnowledgeMeta,
 } from '../types/knowledge';
-import {findDuplicateMatch, hasDuplicateInternalOptions} from '../utils/deduplication';
+import {
+  buildDuplicateIndex,
+  findDuplicateInIndex,
+  hasDuplicateInternalOptions,
+} from '../utils/deduplication';
 import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {
   analyzeImportedDrafts,
@@ -43,6 +47,7 @@ import {
 } from '../utils/importExport';
 import {sanitizeQuestionMedia} from '../utils/media';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionMediaEditor} from './QuestionMediaEditor';
 
 interface CurationCallResult {
@@ -210,6 +215,11 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const [mAllowSimilarOverride, setMAllowSimilarOverride] = useState(false);
   const [manualMessage, setManualMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
+  // Build inverted duplicate index once per question bank update instead of every keystroke
+  const bankDuplicateIndex = useMemo(() => buildDuplicateIndex(questions), [questions]);
+  const deferredMQuestionText = useDeferredValue(mQuestionText);
+  const deferredMOptions = useDeferredValue(mOptions);
+
   // Live duplicate check for manual question creation
   const mHasDuplicateOptions = useMemo(
     () => hasDuplicateInternalOptions(mOptions),
@@ -217,19 +227,19 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   );
 
   const mDuplicateCheck = useMemo(() => {
-    const trimmed = mQuestionText.trim();
+    const trimmed = deferredMQuestionText.trim();
     if (trimmed.length < 5) return null;
-    const match = findDuplicateMatch(
+    const match = findDuplicateInIndex(
       {
         questionText: trimmed,
-        options: mOptions,
+        options: deferredMOptions,
         correctIndex: mCorrectIndex,
         category: mCategory,
       },
-      questions
+      bankDuplicateIndex
     );
     return match.kind === 'none' ? null : match;
-  }, [mQuestionText, mOptions, mCorrectIndex, mCategory, questions]);
+  }, [deferredMQuestionText, deferredMOptions, mCorrectIndex, mCategory, bankDuplicateIndex]);
 
   useEffect(() => {
     setMAllowSimilarOverride(false);
@@ -245,6 +255,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const [importDelimiter, setImportDelimiter] = useState<string | null>(null);
   const [importAnalysis, setImportAnalysis] = useState<ImportAnalysisResult | null>(null);
   const [importFilter, setImportFilter] = useState<'ALL' | ImportRowStatus>('ALL');
+  const [importPage, setImportPage] = useState(1);
   const [importSelectedRows, setImportSelectedRows] = useState<Set<number>>(new Set());
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isCommittingImport, setIsCommittingImport] = useState(false);
@@ -542,6 +553,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       setImportAnalysis(analysis);
       setImportSelectedRows(initialSelected);
       setImportFilter('ALL');
+      setImportPage(1);
     } catch (err) {
       setImportMessage({
         type: 'err',
@@ -617,11 +629,20 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
     }
   };
 
+  const IMPORT_PAGE_SIZE = 50;
+
   const filteredImportRows = useMemo(() => {
     if (!importAnalysis) return [];
     if (importFilter === 'ALL') return importAnalysis.rows;
     return importAnalysis.rows.filter((r) => r.status === importFilter);
   }, [importAnalysis, importFilter]);
+
+  const importTotalPages = Math.max(1, Math.ceil(filteredImportRows.length / IMPORT_PAGE_SIZE));
+  const safeImportPage = Math.min(importPage, importTotalPages);
+  const pagedImportRows = useMemo(() => {
+    const start = (safeImportPage - 1) * IMPORT_PAGE_SIZE;
+    return filteredImportRows.slice(start, start + IMPORT_PAGE_SIZE);
+  }, [filteredImportRows, safeImportPage]);
 
   const delimiterLabel =
     importDelimiter === ';'
@@ -944,6 +965,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     className="diff-card-accent p-4 bg-[var(--bg-input)]"
                   >
                     <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                      {q.code && <QuestionCodeBadge code={q.code} compact={true} />}
                       <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
                       <span aria-hidden="true">·</span>
                       <DifficultyBadge
@@ -1245,6 +1267,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     className="diff-card-accent p-3.5 bg-[var(--bg-input)]"
                   >
                     <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                      {q.code && <QuestionCodeBadge code={q.code} compact={true} />}
                       <span className="font-semibold text-[var(--accent-ink)]">{q.category}</span>
                       <span aria-hidden="true">·</span>
                       <DifficultyBadge
@@ -1644,7 +1667,10 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     <button
                       key={key}
                       type="button"
-                      onClick={() => setImportFilter(key)}
+                      onClick={() => {
+                        setImportFilter(key);
+                        setImportPage(1);
+                      }}
                       className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                         importFilter === key
                           ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
@@ -1681,6 +1707,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
                       <th className="py-2.5 px-3 font-semibold w-10 text-center">ثبت</th>
                       <th className="py-2.5 px-3 font-semibold w-12">ردیف</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">کد</th>
                       <th className="py-2.5 px-3 font-semibold">متن سوال و رسانه</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">دسته‌بندی</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">سختی</th>
@@ -1689,17 +1716,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-hairline)]">
-                    {filteredImportRows.length === 0 ? (
+                    {pagedImportRows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={7}
+                          colSpan={8}
                           className="py-8 text-center text-xs text-[var(--text-muted)]"
                         >
                           ردیفی در این فیلتر وجود ندارد.
                         </td>
                       </tr>
                     ) : (
-                      filteredImportRows.map((row) => {
+                      pagedImportRows.map((row) => {
                         const isLocked = row.status === 'DUPLICATE' || row.status === 'INVALID';
                         const isChecked = importSelectedRows.has(row.rowNumber);
                         const diffMeta = getDifficultyMeta(row.input.difficulty);
@@ -1747,6 +1774,17 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                             </td>
                             <td className="py-3 px-3 tabular-nums text-[var(--text-muted)]">
                               {formatPersianNumber(row.rowNumber)}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {row.input.code ? (
+                                <QuestionCodeBadge
+                                  code={row.input.code}
+                                  compact={true}
+                                  interactive={false}
+                                />
+                              ) : (
+                                <span className="text-[11px] text-[var(--text-muted)]">خودکار</span>
+                              )}
                             </td>
                             <td className="py-3 px-3 max-w-sm">
                               <p className="text-[var(--text-primary)] font-medium leading-relaxed line-clamp-2">
@@ -1808,6 +1846,32 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {importTotalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] tabular-nums">
+                  <span>
+                    صفحه {formatPersianNumber(safeImportPage)} از {formatPersianNumber(importTotalPages)} ({formatPersianNumber(filteredImportRows.length)} ردیف)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeImportPage <= 1}
+                      onClick={() => setImportPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      صفحه قبل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeImportPage >= importTotalPages}
+                      onClick={() => setImportPage((p) => Math.min(importTotalPages, p + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      صفحه بعد
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Commit Action Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">

@@ -2,6 +2,7 @@ import {
   AnswerRecord,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  LocalBackupSnapshot,
   NewQuestionInput,
   SyncExchangeResponse,
   SyncNodeInfo,
@@ -41,7 +42,13 @@ export interface IKnowledgeRepository {
   restoreBackup(
     payload: KnowledgeBackupPayload,
     strategy: 'merge' | 'replace'
-  ): Promise<{added: number; merged: number; total: number}>;
+  ): Promise<{added: number; merged: number; total: number; safetySnapshotId?: string}>;
+  listLocalSnapshots(): Promise<LocalBackupSnapshot[]>;
+  createLocalSnapshot(
+    label?: string,
+    reason?: 'manual' | 'auto-pre-restore'
+  ): Promise<LocalBackupSnapshot>;
+  deleteLocalSnapshot(snapshotId: string): Promise<void>;
 }
 
 /**

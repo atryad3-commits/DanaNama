@@ -7,9 +7,14 @@ import {randomInt} from 'node:crypto';
 import {fileURLToPath} from 'url';
 import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
 import {
+  createServerBackup,
+  deleteServerBackup,
   exchangeServerSync,
   exportServerSnapshot,
   getServerSyncInfo,
+  listServerBackups,
+  readServerBackupFile,
+  restoreServerBackup,
 } from './serverSyncStore';
 import {
   addToDuplicateIndex,
@@ -1485,7 +1490,7 @@ async function startServer() {
   // Network Synchronization API (supports LAN / multi-PC Windows clients)
   app.use('/api/sync', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -1538,6 +1543,69 @@ async function startServer() {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'خطا در دریافت نسخه پشتیبان سرور',
       });
+    }
+  });
+
+  app.get('/api/sync/backups', async (_req, res) => {
+    try {
+      const backups = await listServerBackups();
+      res.json({backups});
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در دریافت فهرست پشتیبان‌های سرور',
+      });
+    }
+  });
+
+  app.post('/api/sync/backups', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const label = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : undefined;
+      const reason = body.reason === 'auto-pre-restore' ? 'auto-pre-restore' : 'manual';
+      const backup = await createServerBackup(label, reason);
+      res.status(201).json({backup});
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در ایجاد نسخه پشتیبان روی سرور',
+      });
+    }
+  });
+
+  app.get('/api/sync/backups/:id/download', async (req, res) => {
+    try {
+      const id = String(req.params.id ?? '');
+      const {filename, content} = await readServerBackupFile(id);
+      res.setHeader('Content-Type', 'application/json;charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(content);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'نسخه پشتیبان یافت نشد.';
+      const status = msg.includes('معتبر نیست') || msg.includes('مجاز') ? 400 : 404;
+      res.status(status).json({error: msg});
+    }
+  });
+
+  app.post('/api/sync/backups/:id/restore', async (req, res) => {
+    try {
+      const id = String(req.params.id ?? '');
+      const result = await restoreServerBackup(id);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در بازیابی نسخه پشتیبان سرور';
+      const status = msg.includes('معتبر نیست') || msg.includes('مجاز') ? 400 : 500;
+      res.status(status).json({error: msg});
+    }
+  });
+
+  app.delete('/api/sync/backups/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id ?? '');
+      await deleteServerBackup(id);
+      res.json({ok: true, id});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در حذف نسخه پشتیبان سرور';
+      const status = msg.includes('معتبر نیست') || msg.includes('مجاز') ? 400 : 404;
+      res.status(status).json({error: msg});
     }
   });
 
