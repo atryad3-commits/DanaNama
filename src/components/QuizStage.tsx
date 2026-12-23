@@ -376,45 +376,45 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     <div
       className={
         isFocusMode
-          ? 'w-full max-w-5xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-4'
+          ? 'w-full min-h-screen flex flex-col px-4 sm:px-6 lg:px-10 py-4 sm:py-5 gap-4'
           : 'w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6'
       }
     >
       {isFocusMode ? (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={onExitFocusMode}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="بازگشت به نمای کامل (کلید Esc)"
           >
-            <Minimize2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+            <Minimize2 className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
             <span>خروج از تمام‌صفحه</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleToggleSound}
               aria-pressed={soundEnabled}
               title={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
-              className="inline-flex items-center justify-center p-2 text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center p-2.5 text-sm text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
               aria-label={soundEnabled ? 'خاموش کردن صدای پاسخ' : 'روشن کردن صدای پاسخ'}
             >
               {soundEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <Volume2 className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
               ) : (
-                <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+                <VolumeX className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
               )}
             </button>
 
             <button
               type="button"
               onClick={onNextQuestion}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[var(--accent-ink)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               title="رفتن به سوال تصادفی بعدی"
             >
-              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              <Shuffle className="w-4 h-4" aria-hidden="true" />
               <span>سوال بعدی</span>
             </button>
           </div>
@@ -661,13 +661,28 @@ export const QuizStage: React.FC<QuizStageProps> = ({
       )}
 
       {/* Primary Centerpiece: Focused Question & 4 Answer Options */}
-      <section aria-label="سوال و گزینه‌های پاسخ">
+      <section
+        aria-label="سوال و گزینه‌های پاسخ"
+        className={isFocusMode ? 'flex-1 flex flex-col' : undefined}
+      >
         {!currentQuestion ? (
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center shadow-[var(--card-shadow)]">
-            <h2 className="font-serif text-xl font-semibold text-[var(--text-primary)]">
+          <div
+            className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center shadow-[var(--card-shadow)] ${
+              isFocusMode ? 'flex-1 flex flex-col items-center justify-center' : ''
+            }`}
+          >
+            <h2
+              className={`font-serif font-semibold text-[var(--text-primary)] ${
+                isFocusMode ? 'text-2xl sm:text-3xl' : 'text-xl'
+              }`}
+            >
               با فیلترهای فعلی سوالی یافت نشد
             </h2>
-            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+            <p
+              className={`mt-2 text-[var(--text-secondary)] ${
+                isFocusMode ? 'text-base sm:text-lg' : 'text-sm'
+              }`}
+            >
               ترکیب دسته‌بندی یا سطح سختی را تغییر دهید یا از بخش ارتقای بانک، سوالات جدید اضافه کنید.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -694,53 +709,73 @@ export const QuizStage: React.FC<QuizStageProps> = ({
             initial={{opacity: 0, y: 6}}
             animate={{opacity: 1, y: 0}}
             transition={{duration: 0.16}}
-            className="diff-card-accent rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 md:p-10 shadow-[var(--card-shadow)]"
+            className={`diff-card-accent rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--card-shadow)] ${
+              isFocusMode
+                ? 'flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-12 xl:p-14'
+                : 'p-6 sm:p-8 md:p-10'
+            }`}
           >
-            {/* Unboxed 1-Line Metadata Header with Difficulty Color & Points */}
-            <div className="diff-header-wash -mx-6 -mt-6 sm:-mx-8 sm:-mt-8 md:-mx-10 md:-mt-10 px-6 sm:px-8 md:px-10 pt-4 pb-3.5 rounded-t-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)] border-b border-[var(--border-hairline)]">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="font-semibold text-[var(--accent-ink)]">
-                  {currentQuestion.category}
-                </span>
-                <DifficultyBadge
-                  difficulty={currentQuestion.difficulty}
-                  showPoints={true}
-                  showMeter={true}
-                />
-                {!isFocusMode && (
-                  <span className="tabular-nums text-[var(--text-muted)]">
-                    نمایش {formatPersianNumber(currentQuestion.shownCount)} بار
+            <div className={isFocusMode ? 'flex-1 flex flex-col justify-center' : undefined}>
+              {/* Unboxed 1-Line Metadata Header with Difficulty Color & Points */}
+              <div
+                className={`diff-header-wash rounded-t-xl flex flex-wrap items-center justify-between gap-3 text-[var(--text-secondary)] border-b border-[var(--border-hairline)] ${
+                  isFocusMode
+                    ? '-mx-6 -mt-6 sm:-mx-10 sm:-mt-10 lg:-mx-12 lg:-mt-12 xl:-mx-14 xl:-mt-14 px-6 sm:px-10 lg:px-12 xl:px-14 pt-5 pb-4 text-sm sm:text-base mb-auto'
+                    : '-mx-6 -mt-6 sm:-mx-8 sm:-mt-8 md:-mx-10 md:-mt-10 px-6 sm:px-8 md:px-10 pt-4 pb-3.5 text-xs'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-semibold text-[var(--accent-ink)]">
+                    {currentQuestion.category}
                   </span>
+                  <DifficultyBadge
+                    difficulty={currentQuestion.difficulty}
+                    showPoints={true}
+                    showMeter={true}
+                  />
+                  {!isFocusMode && (
+                    <span className="tabular-nums text-[var(--text-muted)]">
+                      نمایش {formatPersianNumber(currentQuestion.shownCount)} بار
+                    </span>
+                  )}
+                </div>
+
+                {!isFocusMode && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingQuestion(true)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
+                    title="تصحیح سوال، سطح سختی یا گزینه صحیح"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>تصحیح</span>
+                  </button>
                 )}
               </div>
 
-              {!isFocusMode && (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingQuestion(true)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer whitespace-nowrap"
-                  title="تصحیح سوال، سطح سختی یا گزینه صحیح"
+              <div className={isFocusMode ? 'my-auto py-6 sm:py-8' : undefined}>
+                {/* Question Stem */}
+                <h1
+                  className={`font-serif font-semibold text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line ${
+                    isFocusMode
+                      ? 'text-2xl sm:text-3xl md:text-4xl xl:text-[2.75rem] leading-[1.7] tracking-normal'
+                      : 'mt-6 text-xl sm:text-2xl leading-[1.9]'
+                  }`}
                 >
-                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>تصحیح</span>
-                </button>
-              )}
-            </div>
+                  <MathRichText text={currentQuestion.questionText} />
+                </h1>
 
-            {/* Question Stem */}
-            <h1
-              className={`mt-6 font-serif font-semibold leading-[1.9] text-[var(--text-primary)] [text-wrap:balance] whitespace-pre-line ${
-                isFocusMode ? 'text-xl sm:text-2xl md:text-[26px]' : 'text-xl sm:text-2xl'
-              }`}
-            >
-              <MathRichText text={currentQuestion.questionText} />
-            </h1>
+                {/* Optional Figure, Formula, and Chart Display */}
+                <QuestionVisuals media={currentQuestion.media} />
 
-            {/* Optional Figure, Formula, and Chart Display */}
-            <QuestionVisuals media={currentQuestion.media} />
-
-            {/* Focused 4-Option Group */}
-            <div className="mt-7 grid grid-cols-1 md:grid-cols-2 gap-4" role="radiogroup" aria-label="گزینه‌های پاسخ">
+                {/* Focused 4-Option Group */}
+                <div
+                  className={`grid grid-cols-1 md:grid-cols-2 ${
+                    isFocusMode ? 'mt-8 sm:mt-10 lg:mt-12 gap-5 lg:gap-6' : 'mt-7 gap-4'
+                  }`}
+                  role="radiogroup"
+                  aria-label="گزینه‌های پاسخ"
+                >
               {optionPermutation.map((originalIdx, displayIdx) => {
                 const optText = currentQuestion.options[originalIdx];
                 const isAnswered = selectedOriginalIndex !== null;
@@ -783,37 +818,61 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     disabled={isAnswered || isSubmitting}
                     onClick={() => handleOptionSelect(originalIdx)}
                     className={`w-full ${
-                      isFocusMode ? 'min-h-[84px]' : 'min-h-[76px]'
-                    } flex items-center justify-between gap-4 rounded-xl border px-5 py-4 text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
+                      isFocusMode
+                        ? 'min-h-[104px] sm:min-h-[120px] xl:min-h-[136px] px-6 py-5 sm:px-8 sm:py-6 rounded-2xl'
+                        : 'min-h-[76px] px-5 py-4 rounded-xl'
+                    } flex items-center justify-between gap-4 border text-right transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-ink)] ${
                       isAnswered ? 'cursor-default' : 'cursor-pointer'
                     } ${containerClasses}`}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
+                    <div className={`flex items-center min-w-0 ${isFocusMode ? 'gap-4 sm:gap-5' : 'gap-3.5'}`}>
                       <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold tabular-nums transition-colors ${badgeClasses}`}
+                        className={`flex shrink-0 items-center justify-center rounded-lg border font-semibold tabular-nums transition-colors ${
+                          isFocusMode
+                            ? 'h-11 w-11 sm:h-12 sm:w-12 text-base sm:text-lg font-bold rounded-xl'
+                            : 'h-8 w-8 text-xs'
+                        } ${badgeClasses}`}
                       >
                         {OPTION_LABELS[displayIdx]}
                       </span>
-                      <span className="text-[15px] sm:text-base font-medium leading-relaxed">
+                      <span
+                        className={`font-medium leading-relaxed ${
+                          isFocusMode
+                            ? 'text-lg sm:text-xl lg:text-2xl'
+                            : 'text-[15px] sm:text-base'
+                        }`}
+                      >
                         <MathRichText text={optText} />
                       </span>
                     </div>
 
                     {isPending && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)] shrink-0 whitespace-nowrap">
-                        <Check className="w-4 h-4" aria-hidden="true" />
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-semibold text-[var(--accent-ink)] shrink-0 whitespace-nowrap ${
+                          isFocusMode ? 'text-sm sm:text-base' : 'text-xs'
+                        }`}
+                      >
+                        <Check className={isFocusMode ? 'w-5 h-5' : 'w-4 h-4'} aria-hidden="true" />
                         <span>در انتظار تایید</span>
                       </span>
                     )}
                     {isAnswered && isCorrectOption && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success-ink)] shrink-0 whitespace-nowrap">
-                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-semibold text-[var(--success-ink)] shrink-0 whitespace-nowrap ${
+                          isFocusMode ? 'text-sm sm:text-base' : 'text-xs'
+                        }`}
+                      >
+                        <CheckCircle2 className={isFocusMode ? 'w-5 h-5' : 'w-4 h-4'} aria-hidden="true" />
                         <span>پاسخ صحیح</span>
                       </span>
                     )}
                     {isAnswered && !isCorrectOption && isUserPick && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--danger-ink)] shrink-0 whitespace-nowrap">
-                        <XCircle className="w-4 h-4" aria-hidden="true" />
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-semibold text-[var(--danger-ink)] shrink-0 whitespace-nowrap ${
+                          isFocusMode ? 'text-sm sm:text-base' : 'text-xs'
+                        }`}
+                      >
+                        <XCircle className={isFocusMode ? 'w-5 h-5' : 'w-4 h-4'} aria-hidden="true" />
                         <span>انتخاب شما</span>
                       </span>
                     )}
@@ -830,9 +889,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 transition={{duration: 0.14}}
                 role="region"
                 aria-label="تایید پاسخ انتخاب‌شده"
-                className="mt-5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                className={`rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] flex flex-wrap items-center justify-between gap-3 ${
+                  isFocusMode ? 'mt-6 px-6 py-4 sm:py-5' : 'mt-5 px-4 py-3.5'
+                }`}
               >
-                <div className="text-xs sm:text-sm text-[var(--text-primary)]">
+                <div className={isFocusMode ? 'text-sm sm:text-base lg:text-lg text-[var(--text-primary)]' : 'text-xs sm:text-sm text-[var(--text-primary)]'}>
                   <span>
                     گزینه{' '}
                     <strong className="font-bold text-[var(--accent-ink)]">
@@ -842,12 +903,14 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => setPendingOriginalIndex(null)}
-                    className="px-3 py-2 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap"
+                    className={`font-medium text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer whitespace-nowrap ${
+                      isFocusMode ? 'px-4 py-2.5 text-sm sm:text-base' : 'px-3 py-2 text-xs'
+                    }`}
                   >
                     انصراف / تغییر
                   </button>
@@ -855,12 +918,14 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => void handleConfirmAnswer()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                    className={`inline-flex items-center gap-1.5 font-semibold text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap ${
+                      isFocusMode ? 'px-6 py-2.5 text-sm sm:text-base' : 'px-4 py-2 text-xs'
+                    }`}
                   >
                     {isSubmitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className={isFocusMode ? 'w-4 h-4 animate-spin' : 'w-3.5 h-3.5 animate-spin'} aria-hidden="true" />
                     ) : (
-                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Check className={isFocusMode ? 'w-4 h-4' : 'w-3.5 h-3.5'} aria-hidden="true" />
                     )}
                     <span>تایید و ثبت پاسخ</span>
                   </button>
@@ -874,23 +939,27 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 initial={{opacity: 0, y: 4}}
                 animate={{opacity: 1, y: 0}}
                 transition={{duration: 0.14}}
-                className="mt-8 pt-6 border-t border-[var(--border-hairline)]"
+                className={`pt-6 border-t border-[var(--border-hairline)] ${
+                  isFocusMode ? 'mt-8 sm:mt-10' : 'mt-8'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     {selectedOriginalIndex === currentQuestion.correctIndex ? (
                       <CheckCircle2
-                        className="w-5 h-5 text-[var(--success-ink)]"
+                        className={isFocusMode ? 'w-6 h-6 sm:w-7 sm:h-7 text-[var(--success-ink)]' : 'w-5 h-5 text-[var(--success-ink)]'}
                         aria-hidden="true"
                       />
                     ) : (
                       <XCircle
-                        className="w-5 h-5 text-[var(--danger-ink)]"
+                        className={isFocusMode ? 'w-6 h-6 sm:w-7 sm:h-7 text-[var(--danger-ink)]' : 'w-5 h-5 text-[var(--danger-ink)]'}
                         aria-hidden="true"
                       />
                     )}
                     <span
-                      className={`text-sm font-bold ${
+                      className={`font-bold ${
+                        isFocusMode ? 'text-base sm:text-lg lg:text-xl' : 'text-sm'
+                      } ${
                         selectedOriginalIndex === currentQuestion.correctIndex
                           ? 'text-[var(--success-ink)]'
                           : 'text-[var(--danger-ink)]'
@@ -902,40 +971,50 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => void handleRequestDeepDive()}
                       disabled={isLoadingDeepDive}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--accent-ink)] bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 font-medium text-[var(--accent-ink)] bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isFocusMode ? 'px-4 py-2.5 text-sm' : 'px-3 py-2 text-xs'
+                      }`}
                     >
                       {isLoadingDeepDive ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        <Loader2 className={isFocusMode ? 'w-4 h-4 animate-spin' : 'w-3.5 h-3.5 animate-spin'} aria-hidden="true" />
                       ) : (
-                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <Sparkles className={isFocusMode ? 'w-4 h-4' : 'w-3.5 h-3.5'} aria-hidden="true" />
                       )}
                       <span>توضیح عمیق‌تر</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setIsEditingQuestion(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-lg hover:bg-[var(--bg-subtle-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isFocusMode ? 'px-4 py-2.5 text-sm' : 'px-3 py-2 text-xs'
+                      }`}
                     >
-                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Pencil className={isFocusMode ? 'w-4 h-4' : 'w-3.5 h-3.5'} aria-hidden="true" />
                       <span>تصحیح پاسخ</span>
                     </button>
                     <button
                       type="button"
                       onClick={onNextQuestion}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className={`inline-flex items-center gap-2 font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isFocusMode ? 'px-5 py-2.5 text-sm sm:text-base' : 'px-4 py-2 text-xs'
+                      }`}
                     >
                       <span>سوال بعدی</span>
-                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <ArrowLeft className={isFocusMode ? 'w-4 h-4' : 'w-3.5 h-3.5'} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                <p className="mt-3.5 text-sm leading-[1.9] text-[var(--text-secondary)]">
+                <p
+                  className={`mt-4 leading-[1.95] text-[var(--text-secondary)] ${
+                    isFocusMode ? 'text-base sm:text-lg lg:text-xl' : 'text-sm'
+                  }`}
+                >
                   <MathRichText text={currentQuestion.explanation} />
                 </p>
 
@@ -946,7 +1025,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 )}
 
                 {deepDiveNote && (
-                  <div className="mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 space-y-2 text-xs leading-[1.8] text-[var(--text-primary)]">
+                  <div
+                    className={`mt-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 space-y-2 leading-[1.85] text-[var(--text-primary)] ${
+                      isFocusMode ? 'text-sm sm:text-base' : 'text-xs'
+                    }`}
+                  >
                     <p className="font-semibold text-[var(--accent-ink)]">
                       یادداشت دانشنامه‌ای تکمیلی:
                     </p>
@@ -960,7 +1043,11 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                   </div>
                 )}
 
-                <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+                <div
+                  className={`mt-4 flex flex-wrap items-center gap-3 text-[var(--text-muted)] ${
+                    isFocusMode ? 'text-xs sm:text-sm' : 'text-xs'
+                  }`}
+                >
                   <span>منبع: {currentQuestion.sourceName}</span>
                   {currentQuestion.curatedBy && (
                     <>
@@ -985,6 +1072,8 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 </div>
               </motion.div>
             )}
+              </div>
+            </div>
           </motion.article>
         )}
       </section>

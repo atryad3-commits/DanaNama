@@ -649,7 +649,7 @@ export default function App() {
         </div>
       )}
 
-      <main className={isQuizFocusActive ? 'flex-1 flex flex-col justify-center' : 'flex-1'}>
+      <main className={isQuizFocusActive ? 'flex-1 flex flex-col w-full min-h-screen' : 'flex-1'}>
         {activeView === 'quiz' && (
           <QuizStage
             questions={questions}
