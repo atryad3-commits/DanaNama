@@ -1,0 +1,534 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Publicly minimal owner profile root document for DanaNama cloud workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Isolated PII document storing user email strictly for owner/admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMetaState": {
+      "title": "WorkspaceMetaState",
+      "description": "Compact user workspace counters, sequence generator, and preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "nextQuestionNumber": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "activeQuestions": {
+          "type": "integer"
+        },
+        "totalScore": {
+          "type": "integer"
+        },
+        "currentStreak": {
+          "type": "integer"
+        },
+        "bestStreak": {
+          "type": "integer"
+        },
+        "totalAnswered": {
+          "type": "integer"
+        },
+        "totalCorrect": {
+          "type": "integer"
+        },
+        "dailyGoal": {
+          "type": "integer"
+        },
+        "preferredMode": {
+          "type": "string",
+          "enum": ["random", "unseen-first", "review-mistakes", "smart-review"]
+        },
+        "autoCurateEnabled": {
+          "type": "boolean"
+        },
+        "autoCurateIntervalHours": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "schemaVersion",
+        "nextQuestionNumber",
+        "totalQuestions",
+        "activeQuestions",
+        "totalScore",
+        "currentStreak",
+        "bestStreak",
+        "totalAnswered",
+        "totalCorrect",
+        "dailyGoal",
+        "preferredMode",
+        "autoCurateEnabled",
+        "autoCurateIntervalHours",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudQuestion": {
+      "title": "CloudQuestion",
+      "description": "Normalized, compact quiz question document without unbounded history arrays.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^DN-[0-9]{4,7}$"
+        },
+        "codeNumber": {
+          "type": "integer"
+        },
+        "legacyCodes": {
+          "type": "array",
+          "description": "Bounded list (max 20) of merged former DN question codes."
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "options": {
+          "type": "array",
+          "description": "Exactly 4 answer strings (each 1..500 chars)."
+        },
+        "correctIndex": {
+          "type": "integer"
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "curatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": [
+            "سطح ۱",
+            "سطح ۲",
+            "سطح ۳",
+            "سطح ۴",
+            "سطح ۵",
+            "سطح ۶",
+            "سطح ۷",
+            "سطح ۸",
+            "سطح ۹",
+            "سطح ۱۰"
+          ]
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["seed", "auto-web", "manual", "import"]
+        },
+        "shownCount": {
+          "type": "integer"
+        },
+        "answerCount": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "wrongCount": {
+          "type": "integer"
+        },
+        "lastShownAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "hasMedia": {
+          "type": "boolean"
+        },
+        "formulaLatex": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "imageCaption": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "originDeviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "codeNumber",
+        "hash",
+        "category",
+        "questionText",
+        "options",
+        "correctIndex",
+        "explanation",
+        "sourceName",
+        "difficulty",
+        "origin",
+        "shownCount",
+        "answerCount",
+        "correctCount",
+        "wrongCount",
+        "hasMedia",
+        "revision",
+        "originDeviceId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnswerEvent": {
+      "title": "AnswerEvent",
+      "description": "Immutable append-only answer attempt stored in a subcollection for unbounded scaling.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "selectedIndex": {
+          "type": "integer"
+        },
+        "correctIndex": {
+          "type": "integer"
+        },
+        "isCorrect": {
+          "type": "boolean"
+        },
+        "pointsEarned": {
+          "type": "integer"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "answeredAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "questionId",
+        "selectedIndex",
+        "correctIndex",
+        "isCorrect",
+        "pointsEarned",
+        "deviceId",
+        "answeredAt"
+      ]
+    },
+    "QuestionRevision": {
+      "title": "QuestionRevision",
+      "description": "Immutable audit trail record written whenever a question is edited.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "correctIndex": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "difficulty": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "questionId",
+        "revision",
+        "questionText",
+        "correctIndex",
+        "category",
+        "difficulty",
+        "createdAt"
+      ]
+    },
+    "SnapshotManifest": {
+      "title": "SnapshotManifest",
+      "description": "Lightweight integrity manifest for cloud/local backup snapshots.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["manual", "auto-pre-restore"]
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "activeQuestions": {
+          "type": "integer"
+        },
+        "nextQuestionNumber": {
+          "type": "integer"
+        },
+        "checksum": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "label",
+        "reason",
+        "schemaVersion",
+        "totalQuestions",
+        "activeQuestions",
+        "nextQuestionNumber",
+        "checksum",
+        "createdAt"
+      ]
+    },
+    "CategoryStat": {
+      "title": "CategoryStat",
+      "description": "Pre-aggregated KPI document per category for O(1) dashboard loading.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "activeQuestions": {
+          "type": "integer"
+        },
+        "answeredCount": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "totalQuestions",
+        "activeQuestions",
+        "answeredCount",
+        "correctCount",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Minimal user root document (no PII)."
+    },
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Isolated PII document storing user email strictly for owner/admin."
+    },
+    "/users/{userId}/meta/state": {
+      "schema": { "$ref": "#/entities/WorkspaceMetaState" },
+      "description": "Compact workspace counters, preferences, and DN sequence tracker."
+    },
+    "/users/{userId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/CloudQuestion" },
+      "description": "Normalized compact question documents with cursor pagination."
+    },
+    "/users/{userId}/questions/{questionId}/answers/{answerId}": {
+      "schema": { "$ref": "#/entities/AnswerEvent" },
+      "description": "Append-only answer attempt history subcollection."
+    },
+    "/users/{userId}/questions/{questionId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/QuestionRevision" },
+      "description": "Immutable edit audit log subcollection per question."
+    },
+    "/users/{userId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SnapshotManifest" },
+      "description": "Lightweight backup integrity manifests."
+    },
+    "/users/{userId}/categoryStats/{categoryKey}": {
+      "schema": { "$ref": "#/entities/CategoryStat" },
+      "description": "Pre-aggregated category KPI docs for O(1) analytics."
+    }
+  }
+}

@@ -50,6 +50,7 @@ import {
   questionsToCsv,
 } from '../utils/importExport';
 import {formatQuestionCode} from '../utils/questionCode';
+import {CloudDatabasePanel} from './CloudDatabasePanel';
 
 interface BackupSettingsViewProps {
   questions: KnowledgeQuestion[];
@@ -415,6 +416,15 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
           {formatPersianNumber(CURRENT_SCHEMA_VERSION)})
         </p>
       </div>
+
+      {/* Cloud Normalized Database (Firebase Firestore) */}
+      <CloudDatabasePanel
+        questions={questions}
+        meta={meta}
+        onImportCloudQuestions={async (payload) => {
+          await onRestoreBackup(payload, 'merge');
+        }}
+      />
 
       {/* Appearance & Theme Selector Panel */}
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-5 shadow-[var(--card-shadow)]">

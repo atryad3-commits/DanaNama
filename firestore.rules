@@ -1,0 +1,470 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidDifficulty(val) {
+      return val is string
+        && val.size() >= 2
+        && val.size() <= 20
+        && val in [
+          'سطح ۱', 'سطح ۲', 'سطح ۳', 'سطح ۴', 'سطح ۵',
+          'سطح ۶', 'سطح ۷', 'سطح ۸', 'سطح ۹', 'سطح ۱۰'
+        ];
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMetaState(data) {
+      return data.keys().hasAll([
+          'ownerId', 'schemaVersion', 'nextQuestionNumber',
+          'totalQuestions', 'activeQuestions', 'totalScore',
+          'currentStreak', 'bestStreak', 'totalAnswered',
+          'totalCorrect', 'dailyGoal', 'preferredMode',
+          'autoCurateEnabled', 'autoCurateIntervalHours',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'schemaVersion', 'nextQuestionNumber',
+          'totalQuestions', 'activeQuestions', 'totalScore',
+          'currentStreak', 'bestStreak', 'totalAnswered',
+          'totalCorrect', 'dailyGoal', 'preferredMode',
+          'autoCurateEnabled', 'autoCurateIntervalHours',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 20
+        && data.nextQuestionNumber is int && data.nextQuestionNumber >= 1 && data.nextQuestionNumber <= 9999999
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000000
+        && data.activeQuestions is int && data.activeQuestions >= 0 && data.activeQuestions <= 1000000
+        && data.totalScore is int && data.totalScore >= 0 && data.totalScore <= 100000000
+        && data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 1000000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000000
+        && data.totalAnswered is int && data.totalAnswered >= 0 && data.totalAnswered <= 100000000
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 100000000
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 500
+        && data.preferredMode is string
+        && data.preferredMode in ['random', 'unseen-first', 'review-mistakes', 'smart-review']
+        && data.autoCurateEnabled is bool
+        && data.autoCurateIntervalHours is int
+        && data.autoCurateIntervalHours >= 1
+        && data.autoCurateIntervalHours <= 168
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionOptions(opts) {
+      return opts is list
+        && opts.size() == 4
+        && opts[0] is string && opts[0].size() >= 1 && opts[0].size() <= 500
+        && opts[1] is string && opts[1].size() >= 1 && opts[1].size() <= 500
+        && opts[2] is string && opts[2].size() >= 1 && opts[2].size() <= 500
+        && opts[3] is string && opts[3].size() >= 1 && opts[3].size() <= 500;
+    }
+
+    function isValidLegacyCodes(data) {
+      return !('legacyCodes' in data)
+        || data.legacyCodes == null
+        || (
+          data.legacyCodes is list
+          && data.legacyCodes.size() <= 20
+          && (
+            data.legacyCodes.size() == 0
+            || (data.legacyCodes[0] is string && data.legacyCodes[0].size() <= 24)
+          )
+        );
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'codeNumber', 'hash', 'category',
+          'questionText', 'options', 'correctIndex', 'explanation',
+          'sourceName', 'difficulty', 'origin',
+          'shownCount', 'answerCount', 'correctCount', 'wrongCount',
+          'hasMedia', 'revision', 'originDeviceId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'codeNumber', 'legacyCodes', 'hash', 'category',
+          'questionText', 'options', 'correctIndex', 'explanation',
+          'sourceName', 'sourceUrl', 'curatedBy', 'difficulty', 'origin',
+          'shownCount', 'answerCount', 'correctCount', 'wrongCount',
+          'lastShownAt', 'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption',
+          'revision', 'originDeviceId', 'deletedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 24
+        && data.code.matches('^DN-[0-9]{4,7}$')
+        && data.codeNumber is int && data.codeNumber >= 1 && data.codeNumber <= 9999999
+        && isValidLegacyCodes(data)
+        && data.hash is string && data.hash.size() >= 1 && data.hash.size() <= 2000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 2000
+        && isValidQuestionOptions(data.options)
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && data.explanation is string && data.explanation.size() <= 4000
+        && data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 240
+        && isOptionalString(data, 'sourceUrl', 1000)
+        && isOptionalString(data, 'curatedBy', 160)
+        && isValidDifficulty(data.difficulty)
+        && data.origin is string && data.origin in ['seed', 'auto-web', 'manual', 'import']
+        && data.shownCount is int && data.shownCount >= 0 && data.shownCount <= 10000000
+        && data.answerCount is int && data.answerCount >= 0 && data.answerCount <= 10000000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 10000000
+        && data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 10000000
+        && isOptionalString(data, 'lastShownAt', 64)
+        && data.hasMedia is bool
+        && isOptionalString(data, 'formulaLatex', 1500)
+        && isOptionalString(data, 'imageUrl', 1500)
+        && isOptionalString(data, 'imageCaption', 500)
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && data.originDeviceId is string && data.originDeviceId.size() >= 1 && data.originDeviceId.size() <= 128
+        && isOptionalString(data, 'deletedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnswerRecord(data, questionId) {
+      return data.keys().hasAll([
+          'ownerId', 'questionId', 'selectedIndex', 'correctIndex',
+          'isCorrect', 'pointsEarned', 'deviceId', 'answeredAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'questionId', 'selectedIndex', 'correctIndex',
+          'isCorrect', 'pointsEarned', 'deviceId', 'answeredAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.questionId)
+        && data.questionId == questionId
+        && data.selectedIndex is int && data.selectedIndex >= 0 && data.selectedIndex <= 3
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && data.isCorrect is bool
+        && data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 1000
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128
+        && data.answeredAt is timestamp;
+    }
+
+    function isValidRevision(data, questionId) {
+      return data.keys().hasAll([
+          'ownerId', 'questionId', 'revision', 'questionText',
+          'correctIndex', 'category', 'difficulty', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'questionId', 'revision', 'questionText',
+          'correctIndex', 'category', 'difficulty', 'note', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.questionId)
+        && data.questionId == questionId
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 2000
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && isValidDifficulty(data.difficulty)
+        && isOptionalString(data, 'note', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSnapshotManifest(data) {
+      return data.keys().hasAll([
+          'ownerId', 'label', 'reason', 'schemaVersion',
+          'totalQuestions', 'activeQuestions', 'nextQuestionNumber',
+          'checksum', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'label', 'reason', 'schemaVersion',
+          'totalQuestions', 'activeQuestions', 'nextQuestionNumber',
+          'checksum', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.reason is string && data.reason in ['manual', 'auto-pre-restore']
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 20
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000000
+        && data.activeQuestions is int && data.activeQuestions >= 0 && data.activeQuestions <= 1000000
+        && data.nextQuestionNumber is int && data.nextQuestionNumber >= 1 && data.nextQuestionNumber <= 9999999
+        && data.checksum is string && data.checksum.size() >= 8 && data.checksum.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategoryStat(data) {
+      return data.keys().hasAll([
+          'ownerId', 'category', 'totalQuestions', 'activeQuestions',
+          'answeredCount', 'correctCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'category', 'totalQuestions', 'activeQuestions',
+          'answeredCount', 'correctCount', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000000
+        && data.activeQuestions is int && data.activeQuestions >= 0 && data.activeQuestions <= 1000000
+        && data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 100000000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Health Check Probe ----------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ---------- Trusted Admins Registry (Client Read-Only) ----------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, write: if false;
+    }
+
+    // ---------- User Root & Split PII ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (isVerifiedOwner(userId) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      // Isolated PII document (strictly owner/admin)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'profile'
+          && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'profile'
+          && isVerifiedOwner(userId)
+          && isValidPrivateProfile(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'profile'
+          && isValidPrivateProfile(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Workspace Meta State & Atomic Counters
+      match /meta/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'state'
+          && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'state'
+          && isVerifiedOwner(userId)
+          && isValidMetaState(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'state'
+          && isValidMetaState(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'schemaVersion', 'nextQuestionNumber', 'totalQuestions', 'activeQuestions',
+            'totalScore', 'currentStreak', 'bestStreak', 'totalAnswered', 'totalCorrect',
+            'dailyGoal', 'preferredMode', 'autoCurateEnabled', 'autoCurateIntervalHours',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Normalized Compact Questions
+      match /questions/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(questionId)
+          && isVerifiedOwner(userId)
+          && isValidQuestion(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(questionId)
+          && isValidQuestion(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              isVerifiedOwner(userId)
+              && (
+                // Action: Record show / answer counters
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'shownCount', 'answerCount', 'correctCount', 'wrongCount',
+                  'lastShownAt', 'updatedAt'
+                ])
+                // Action: Edit question content / media / merge legacy codes
+                || incoming().diff(existing()).affectedKeys().hasOnly([
+                  'code', 'codeNumber', 'legacyCodes', 'hash', 'category',
+                  'questionText', 'options', 'correctIndex', 'explanation',
+                  'sourceName', 'sourceUrl', 'curatedBy', 'difficulty',
+                  'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption',
+                  'revision', 'originDeviceId', 'updatedAt'
+                ])
+                // Action: Soft delete / restore
+                || incoming().diff(existing()).affectedKeys().hasOnly([
+                  'deletedAt', 'revision', 'updatedAt'
+                ])
+              )
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(questionId) && isAdmin();
+
+        // Append-Only Answer History Subcollection
+        match /answers/{answerId} {
+          allow get: if isValidId(userId) && isValidId(questionId) && isValidId(answerId)
+            && (isOwner(userId) || isAdmin());
+          allow list: if isSignedIn()
+            && (resource.data.ownerId == request.auth.uid || isAdmin());
+          allow create: if isValidId(userId) && isValidId(questionId) && isValidId(answerId)
+            && isVerifiedOwner(userId)
+            && isValidAnswerRecord(incoming(), questionId)
+            && incoming().answeredAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/questions/$(questionId));
+          allow update, delete: if false;
+        }
+
+        // Immutable Question Revision Audit Trail Subcollection
+        match /revisions/{revisionId} {
+          allow get: if isValidId(userId) && isValidId(questionId) && isValidId(revisionId)
+            && (isOwner(userId) || isAdmin());
+          allow list: if isSignedIn()
+            && (resource.data.ownerId == request.auth.uid || isAdmin());
+          allow create: if isValidId(userId) && isValidId(questionId) && isValidId(revisionId)
+            && isVerifiedOwner(userId)
+            && isValidRevision(incoming(), questionId)
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/questions/$(questionId));
+          allow update, delete: if false;
+        }
+      }
+
+      // Snapshot Integrity Manifests
+      match /snapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(snapshotId)
+          && isVerifiedOwner(userId)
+          && isValidSnapshotManifest(incoming())
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(snapshotId)
+          && (isVerifiedOwner(userId) || isAdmin());
+      }
+
+      // Pre-Aggregated Category KPI Stats
+      match /categoryStats/{categoryKey} {
+        allow get: if isValidId(userId) && isValidId(categoryKey)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(categoryKey)
+          && isVerifiedOwner(userId)
+          && isValidCategoryStat(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(categoryKey)
+          && isValidCategoryStat(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().category == existing().category
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'totalQuestions', 'activeQuestions', 'answeredCount', 'correctCount', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+    }
+  }
+}

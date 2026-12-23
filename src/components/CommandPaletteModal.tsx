@@ -6,6 +6,7 @@ import {
   Globe,
   Moon,
   Network,
+  Pencil,
   Play,
   Search,
   Sun,
@@ -16,7 +17,11 @@ import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {DifficultyLevel, KnowledgeQuestion, QuestionCategory} from '../types/knowledge';
 import {getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber} from '../utils/importExport';
-import {isExactQuestionCodeMatch, matchesQuestionCode} from '../utils/questionCode';
+import {
+  buildQuestionSearchIndex,
+  SEARCH_FIELD_LABELS,
+  searchQuestionsInIndex,
+} from '../utils/questionSearch';
 import {DifficultyBadge} from './DifficultyBadge';
 import {QuestionCodeBadge} from './QuestionCodeBadge';
 
@@ -25,12 +30,14 @@ interface CommandPaletteModalProps {
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
-  onNavigateView: (view: 'quiz' | 'catalog' | 'curate' | 'backup') => void;
+  onNavigateView: (view: 'quiz' | 'search' | 'catalog' | 'curate' | 'backup') => void;
   onStartFilteredQuiz: (
     categories: QuestionCategory[],
     difficulty: DifficultyLevel | 'ALL'
   ) => void;
   onPracticeQuestion: (question: KnowledgeQuestion) => void;
+  onEditQuestion: (question: KnowledgeQuestion) => void;
+  onOpenSearchAndEdit: (initialQuery?: string) => void;
 }
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -41,6 +48,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onNavigateView,
   onStartFilteredQuiz,
   onPracticeQuestion,
+  onEditQuestion,
+  onOpenSearchAndEdit,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -66,50 +75,32 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return all.filter((c) => c.toLowerCase().includes(trimmed));
   }, [trimmed]);
 
-  const matchingQuestions = useMemo(() => {
-    if (!trimmed) return questions.slice(0, 5);
-    const exactCodeMatches: KnowledgeQuestion[] = [];
-    const partialCodeMatches: KnowledgeQuestion[] = [];
-    const textMatches: KnowledgeQuestion[] = [];
+  const searchIndex = useMemo(() => buildQuestionSearchIndex(questions), [questions]);
 
-    for (let i = 0; i < questions.length; i += 1) {
-      const q = questions[i];
-      if (isExactQuestionCodeMatch(q, trimmedRaw)) {
-        exactCodeMatches.push(q);
-        continue;
-      }
-      if (partialCodeMatches.length < 8 && matchesQuestionCode(q, trimmedRaw)) {
-        partialCodeMatches.push(q);
-        continue;
-      }
-      if (textMatches.length < 8) {
-        if (
-          q.questionText.toLowerCase().includes(trimmed) ||
-          q.category.toLowerCase().includes(trimmed) ||
-          q.sourceName.toLowerCase().includes(trimmed) ||
-          q.options[0].toLowerCase().includes(trimmed) ||
-          q.options[1].toLowerCase().includes(trimmed) ||
-          q.options[2].toLowerCase().includes(trimmed) ||
-          q.options[3].toLowerCase().includes(trimmed)
-        ) {
-          textMatches.push(q);
-        }
-      }
-      if (
-        exactCodeMatches.length >= 1 &&
-        partialCodeMatches.length + textMatches.length >= 8
-      ) {
-        break;
-      }
+  const matchingItems = useMemo(() => {
+    if (!trimmedRaw) {
+      return questions.slice(0, 5).map((q) => ({
+        question: q,
+        score: 0,
+        matchedFields: [],
+        codeNumber: 0,
+      }));
     }
-
-    return [...exactCodeMatches, ...partialCodeMatches, ...textMatches].slice(0, 8);
-  }, [questions, trimmed, trimmedRaw]);
+    return searchQuestionsInIndex(searchIndex, trimmedRaw, {
+      scope: 'all',
+      sort: 'relevance',
+      limit: 8,
+    });
+  }, [questions, searchIndex, trimmedRaw]);
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && matchingQuestions.length > 0 && trimmed) {
+    if (e.key === 'Enter' && matchingItems.length > 0 && trimmed) {
       e.preventDefault();
-      onPracticeQuestion(matchingQuestions[0]);
+      if (e.shiftKey) {
+        onEditQuestion(matchingItems[0].question);
+      } else {
+        onPracticeQuestion(matchingItems[0].question);
+      }
       onClose();
     }
   };
@@ -163,17 +154,28 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
               بخش‌های اصلی برنامه
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   onNavigateView('quiz');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
               >
-                <Play className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>آزمون تصادفی</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSearchAndEdit(query.trim() || undefined);
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>جستجو و ویرایش</span>
               </button>
               <button
                 type="button"
@@ -181,9 +183,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('catalog');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>دسته‌بندی‌ها</span>
               </button>
               <button
@@ -192,9 +194,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('curate');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
               >
-                <Globe className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <Globe className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>ارتقای بانک</span>
               </button>
               <button
@@ -203,9 +205,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   onNavigateView('backup');
                   onClose();
                 }}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
               >
-                <Network className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <Network className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>شبکه و پشتیبان</span>
               </button>
             </div>
@@ -262,49 +264,106 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
           {/* Direct Questions */}
           <div className="py-2 px-2">
-            <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
-              پرسش‌های بانک دانش ({formatPersianNumber(matchingQuestions.length)} مورد)
-            </p>
-            {matchingQuestions.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+                پرسش‌های بانک دانش ({formatPersianNumber(matchingItems.length)} مورد)
+              </p>
+              {trimmedRaw && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSearchAndEdit(trimmedRaw);
+                    onClose();
+                  }}
+                  className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline cursor-pointer"
+                >
+                  مشاهده همه در جستجو و ویرایش
+                </button>
+              )}
+            </div>
+            {matchingItems.length === 0 ? (
               <p className="px-2 py-3 text-xs text-[var(--text-muted)]">
                 سوالی مطابق جستجو یافت نشد.
               </p>
             ) : (
               <div className="space-y-1">
-                {matchingQuestions.map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    data-difficulty-level={getDifficultyMeta(q.difficulty).level}
-                    onClick={() => {
-                      onPracticeQuestion(q);
-                      onClose();
-                    }}
-                    className="diff-row-accent w-full flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-right hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                        {q.questionText}
-                      </p>
-                      <div className="text-[11px] text-[var(--text-muted)] mt-1 flex flex-wrap items-center gap-2">
-                        {q.code && (
-                          <QuestionCodeBadge code={q.code} compact={true} interactive={false} />
-                        )}
-                        <span>{q.category}</span>
-                        <DifficultyBadge
-                          difficulty={q.difficulty}
-                          showPoints={true}
-                          showTierTitle={false}
-                          compact={true}
-                        />
-                        <span>{formatPersianNumber(q.shownCount)} نمایش</span>
+                {matchingItems.map((item) => {
+                  const q = item.question;
+                  return (
+                    <div
+                      key={q.id}
+                      data-difficulty-level={getDifficultyMeta(q.difficulty).level}
+                      className="diff-row-accent w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-right hover:bg-[var(--bg-subtle)] transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPracticeQuestion(q);
+                          onClose();
+                        }}
+                        className="min-w-0 flex-1 text-right cursor-pointer"
+                      >
+                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                          {q.questionText}
+                        </p>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-1 flex flex-wrap items-center gap-2">
+                          {q.code && (
+                            <QuestionCodeBadge code={q.code} compact={true} interactive={false} />
+                          )}
+                          <span>{q.category}</span>
+                          <DifficultyBadge
+                            difficulty={q.difficulty}
+                            showPoints={true}
+                            showTierTitle={false}
+                            compact={true}
+                          />
+                          <span>{formatPersianNumber(q.shownCount)} نمایش</span>
+                          {item.matchedFields.length > 0 && (
+                            <span className="text-[var(--text-secondary)]">
+                              · {item.matchedFields.map((f) => SEARCH_FIELD_LABELS[f]).join('، ')}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEditQuestion(q);
+                            onClose();
+                          }}
+                          title="ویرایش سریع سوال"
+                          aria-label={`ویرایش سوال ${q.code || ''}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-ink)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" aria-hidden="true" />
+                          <span>ویرایش</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPracticeQuestion(q);
+                            onClose();
+                          }}
+                          title="شروع آزمون تکی"
+                          aria-label={`آزمون تکی سوال ${q.code || ''}`}
+                          className="p-1.5 rounded-md text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
-                    <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
+            <p className="mt-2 pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-3">
+              <span>Enter: شروع آزمون اولین نتیجه</span>
+              <span aria-hidden="true">·</span>
+              <span>Shift+Enter: ویرایش اولین نتیجه</span>
+              <span aria-hidden="true">·</span>
+              <span>Esc: بستن</span>
+            </p>
           </div>
         </div>
       </motion.div>

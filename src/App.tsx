@@ -7,6 +7,8 @@ import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControls';
 import {QuizStage} from './components/QuizStage';
+import {QuestionEditorModal} from './components/QuestionEditorModal';
+import {SearchAndEditView} from './components/SearchAndEditView';
 import {useAppTheme} from './hooks/useTheme';
 import {
   DEFAULT_META,
@@ -31,7 +33,7 @@ import {
 import {formatPersianNumber} from './utils/importExport';
 import {findQuestionByCode, parseQuestionCodeFromHash} from './utils/questionCode';
 
-type AppView = 'quiz' | 'catalog' | 'curate' | 'backup';
+type AppView = 'quiz' | 'search' | 'catalog' | 'curate' | 'backup';
 
 export default function App() {
   const {theme, setTheme} = useAppTheme();
@@ -53,6 +55,8 @@ export default function App() {
   const [autoCurateBanner, setAutoCurateBanner] = useState<string | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
+  const [searchSeedQuery, setSearchSeedQuery] = useState('');
+  const [globalEditingQuestion, setGlobalEditingQuestion] = useState<KnowledgeQuestion | null>(null);
 
   const hadNativeFullscreenRef = useRef(false);
   const autoCurateAttemptedRef = useRef(false);
@@ -642,6 +646,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveView('search')}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'search'
+                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                جستجو و ویرایش
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveView('catalog')}
                 className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                   activeView === 'catalog'
@@ -727,6 +742,17 @@ export default function App() {
           />
         )}
 
+        {activeView === 'search' && (
+          <SearchAndEditView
+            questions={questions}
+            initialQuery={searchSeedQuery}
+            onConsumeInitialQuery={() => setSearchSeedQuery('')}
+            onCorrectQuestion={handleCorrectQuestion}
+            onDeleteQuestion={handleDeleteQuestion}
+            onPracticeSingleQuestion={handlePracticeSingleQuestion}
+          />
+        )}
+
         {activeView === 'catalog' && (
           <CatalogView
             questions={questions}
@@ -788,6 +814,23 @@ export default function App() {
           onNavigateView={(view) => setActiveView(view)}
           onStartFilteredQuiz={handleStartFilteredQuiz}
           onPracticeQuestion={handlePracticeSingleQuestion}
+          onEditQuestion={(q) => setGlobalEditingQuestion(q)}
+          onOpenSearchAndEdit={(q) => {
+            setSearchSeedQuery(q ?? '');
+            setActiveView('search');
+          }}
+        />
+      )}
+
+      {globalEditingQuestion && (
+        <QuestionEditorModal
+          question={globalEditingQuestion}
+          existingQuestions={questions}
+          onClose={() => setGlobalEditingQuestion(null)}
+          onSave={async (updated, recalculatePastAnswers) => {
+            await handleCorrectQuestion(updated, recalculatePastAnswers);
+            setGlobalEditingQuestion(null);
+          }}
         />
       )}
 
