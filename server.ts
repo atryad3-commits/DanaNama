@@ -1812,6 +1812,66 @@ async function startServer() {
       },
       appType: 'spa',
     });
+
+    // HMR is disabled in this environment; serve a minimal no-WS client shim so
+    // CSS injection and module hot-context calls work without WebSocket errors.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+export class ErrorOverlay extends HTMLElement {}
+export function createHotContext(ownerPath) {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const hashIdx = url.indexOf('#');
+  const hash = hashIdx >= 0 ? url.slice(hashIdx) : '';
+  const search = url.slice(pathname.length, hashIdx >= 0 ? hashIdx : url.length);
+  return pathname + (search ? search + '&' : '?') + queryToInject + hash;
+}
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined') return;
+  let el = null;
+  const nodes = document.head.querySelectorAll('style[data-vite-dev-id]');
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (nodes[i].getAttribute('data-vite-dev-id') === id) {
+      el = nodes[i];
+      break;
+    }
+  }
+  if (!el) {
+    el = document.createElement('style');
+    el.setAttribute('type', 'text/css');
+    el.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(el);
+  }
+  el.textContent = content;
+}
+export function removeStyle(id) {
+  if (typeof document === 'undefined') return;
+  const nodes = document.head.querySelectorAll('style[data-vite-dev-id]');
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (nodes[i].getAttribute('data-vite-dev-id') === id) {
+      nodes[i].remove();
+    }
+  }
+}
+`);
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
