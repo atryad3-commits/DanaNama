@@ -2,7 +2,10 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   ExternalLink,
+  FileJson,
+  FileSpreadsheet,
   FileUp,
   Globe,
   Layers,
@@ -10,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Square,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import {useOnlineStatus} from '../hooks/usePWAInstall';
@@ -23,11 +27,17 @@ import {
   QuestionOrigin,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {findDuplicateMatch, hasDuplicateInternalOptions} from '../utils/deduplication';
 import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {
+  analyzeImportedDrafts,
+  buildSampleCsvContent,
+  buildSampleJsonContent,
   downloadTextFile,
   formatPersianDate,
   formatPersianNumber,
+  ImportAnalysisResult,
+  ImportRowStatus,
   parseImportedQuestionsText,
   sanitizeHttpUrl,
 } from '../utils/importExport';
@@ -60,9 +70,15 @@ interface CuratorHubProps {
     signal?: AbortSignal;
   }) => Promise<CurationCallResult>;
   onAddManualQuestions: (
-    inputs: NewQuestionInput[]
-  ) => Promise<{added: KnowledgeQuestion[]; skippedDuplicates: number}>;
+    inputs: NewQuestionInput[],
+    options?: {skipSimilar?: boolean}
+  ) => Promise<{
+    added: KnowledgeQuestion[];
+    skippedDuplicates: number;
+    skippedSimilar?: number;
+  }>;
   onToggleAutoCurate: (enabled: boolean) => Promise<void>;
+  onNavigateBackup?: () => void;
 }
 
 type CuratorTab = 'web' | 'bulk' | 'manual' | 'import';
@@ -116,6 +132,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   onCurateFromWeb,
   onAddManualQuestions,
   onToggleAutoCurate,
+  onNavigateBackup,
 }) => {
   const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<CuratorTab>('web');
@@ -190,10 +207,47 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const [mSourceName, setMSourceName] = useState('');
   const [mSourceUrl, setMSourceUrl] = useState('');
   const [mMedia, setMMedia] = useState<QuestionMedia | undefined>(undefined);
+  const [mAllowSimilarOverride, setMAllowSimilarOverride] = useState(false);
   const [manualMessage, setManualMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
-  // File import state
-  const [importMessage, setImportMessage] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+  // Live duplicate check for manual question creation
+  const mHasDuplicateOptions = useMemo(
+    () => hasDuplicateInternalOptions(mOptions),
+    [mOptions]
+  );
+
+  const mDuplicateCheck = useMemo(() => {
+    const trimmed = mQuestionText.trim();
+    if (trimmed.length < 5) return null;
+    const match = findDuplicateMatch(
+      {
+        questionText: trimmed,
+        options: mOptions,
+        correctIndex: mCorrectIndex,
+        category: mCategory,
+      },
+      questions
+    );
+    return match.kind === 'none' ? null : match;
+  }, [mQuestionText, mOptions, mCorrectIndex, mCategory, questions]);
+
+  useEffect(() => {
+    setMAllowSimilarOverride(false);
+  }, [mQuestionText, mDuplicateCheck?.matchedItem?.id]);
+
+  // File import preview state
+  const [importMessage, setImportMessage] = useState<{
+    type: 'ok' | 'err' | 'backup';
+    text: string;
+  } | null>(null);
+  const [importFileName, setImportFileName] = useState<string | null>(null);
+  const [importFormat, setImportFormat] = useState<'json' | 'csv' | null>(null);
+  const [importDelimiter, setImportDelimiter] = useState<string | null>(null);
+  const [importAnalysis, setImportAnalysis] = useState<ImportAnalysisResult | null>(null);
+  const [importFilter, setImportFilter] = useState<'ALL' | ImportRowStatus>('ALL');
+  const [importSelectedRows, setImportSelectedRows] = useState<Set<number>>(new Set());
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [isCommittingImport, setIsCommittingImport] = useState(false);
 
   const selectedMethodInfo = METHOD_OPTIONS.find((m) => m.value === curationMethod);
 
@@ -393,22 +447,46 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       setManualMessage({type: 'err', text: 'متن سوال و هر چهار گزینه باید تکمیل شوند.'});
       return;
     }
+    if (mHasDuplicateOptions) {
+      setManualMessage({
+        type: 'err',
+        text: 'دو یا چند گزینه یکسان هستند؛ هر چهار گزینه باید کاملاً متفاوت باشند.',
+      });
+      return;
+    }
+    if (mDuplicateCheck?.kind === 'exact') {
+      setManualMessage({
+        type: 'err',
+        text: 'این سوال با یکی از سوالات موجود در بانک دقیقاً تکراری است و ثبت آن مجاز نیست.',
+      });
+      return;
+    }
+    if (mDuplicateCheck?.kind === 'similar' && !mAllowSimilarOverride) {
+      setManualMessage({
+        type: 'err',
+        text: 'سوالی با شباهت بالا شناسایی شد. در صورت اطمینان از مستقل بودن سوال، گزینه تایید زیر هشدار را علامت بزنید.',
+      });
+      return;
+    }
     try {
-      const res = await onAddManualQuestions([
-        {
-          category: mCategory,
-          difficulty: mDifficulty,
-          questionText: mQuestionText.trim(),
-          options: mOptions.map((o) => o.trim()) as [string, string, string, string],
-          correctIndex: mCorrectIndex,
-          explanation: mExplanation.trim() || 'ثبت‌شده توسط کاربر در بانک شخصی.',
-          sourceName: mSourceName.trim() || 'یادداشت شخصی کاربر',
-          sourceUrl: sanitizeHttpUrl(mSourceUrl),
-          media: sanitizeQuestionMedia(mMedia),
-          curatedBy: 'ثبت دستی کاربر',
-          origin: QuestionOrigin.Manual,
-        },
-      ]);
+      const res = await onAddManualQuestions(
+        [
+          {
+            category: mCategory,
+            difficulty: mDifficulty,
+            questionText: mQuestionText.trim(),
+            options: mOptions.map((o) => o.trim()) as [string, string, string, string],
+            correctIndex: mCorrectIndex,
+            explanation: mExplanation.trim() || 'ثبت‌شده توسط کاربر در بانک شخصی.',
+            sourceName: mSourceName.trim() || 'یادداشت شخصی کاربر',
+            sourceUrl: sanitizeHttpUrl(mSourceUrl),
+            media: sanitizeQuestionMedia(mMedia),
+            curatedBy: 'ثبت دستی کاربر',
+            origin: QuestionOrigin.Manual,
+          },
+        ],
+        {skipSimilar: !(mDuplicateCheck?.kind === 'similar' && mAllowSimilarOverride)}
+      );
       if (res.added.length > 0) {
         setManualMessage({type: 'ok', text: 'سوال جدید با موفقیت در دیتابیس دائمی ذخیره شد.'});
         setMQuestionText('');
@@ -417,6 +495,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
         setMSourceName('');
         setMSourceUrl('');
         setMMedia(undefined);
+        setMAllowSimilarOverride(false);
       } else {
         setManualMessage({type: 'err', text: 'سوالی با متن مشابه قبلاً در دیتابیس وجود دارد.'});
       }
@@ -428,34 +507,130 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const clearImportPreview = () => {
+    setImportAnalysis(null);
+    setImportFileName(null);
+    setImportFormat(null);
+    setImportDelimiter(null);
+    setImportFilter('ALL');
+    setImportSelectedRows(new Set());
+  };
+
+  const processImportFile = async (file: File) => {
     setImportMessage(null);
+    clearImportPreview();
     try {
       const text = await file.text();
       const parsed = parseImportedQuestionsText(text, file.name);
       if (parsed.isBackupPayload) {
         setImportMessage({
-          type: 'err',
+          type: 'backup',
           text: 'این فایل یک نسخه پشتیبان کامل دانانما است؛ لطفاً از بخش «شبکه و پشتیبان» آن را بازیابی کنید.',
         });
         return;
       }
-      const res = await onAddManualQuestions(parsed.questions);
-      setImportMessage({
-        type: 'ok',
-        text: `${formatPersianNumber(res.added.length)} سوال جدید به بانک اضافه شد (${formatPersianNumber(res.skippedDuplicates)} مورد تکراری نادیده گرفته شد).`,
-      });
+      const analysis = analyzeImportedDrafts(parsed.drafts, questions);
+      const initialSelected = new Set<number>();
+      for (const row of analysis.rows) {
+        if (row.selected && (row.status === 'READY' || row.status === 'SIMILAR')) {
+          initialSelected.add(row.rowNumber);
+        }
+      }
+      setImportFileName(file.name);
+      setImportFormat(parsed.detectedFormat === 'csv' ? 'csv' : 'json');
+      setImportDelimiter(parsed.detectedDelimiter ?? null);
+      setImportAnalysis(analysis);
+      setImportSelectedRows(initialSelected);
+      setImportFilter('ALL');
     } catch (err) {
       setImportMessage({
         type: 'err',
         text: err instanceof Error ? err.message : 'خطا در خواندن فایل.',
       });
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await processImportFile(file);
     } finally {
       e.target.value = '';
     }
   };
+
+  const handleDropFile = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void processImportFile(file);
+    }
+  };
+
+  const toggleImportRow = (rowNumber: number, status: ImportRowStatus) => {
+    if (status === 'DUPLICATE' || status === 'INVALID') return;
+    setImportSelectedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowNumber)) next.delete(rowNumber);
+      else next.add(rowNumber);
+      return next;
+    });
+  };
+
+  const handleSelectAllReady = () => {
+    if (!importAnalysis) return;
+    const next = new Set<number>();
+    for (const row of importAnalysis.rows) {
+      if (row.status === 'READY') next.add(row.rowNumber);
+    }
+    setImportSelectedRows(next);
+  };
+
+  const handleCommitImport = async () => {
+    if (!importAnalysis || importSelectedRows.size === 0) return;
+    const chosenInputs = importAnalysis.rows
+      .filter((r) => importSelectedRows.has(r.rowNumber) && r.status !== 'DUPLICATE' && r.status !== 'INVALID')
+      .map((r) => r.input);
+    if (chosenInputs.length === 0) return;
+
+    setIsCommittingImport(true);
+    setImportMessage(null);
+    try {
+      const res = await onAddManualQuestions(chosenInputs, {skipSimilar: false});
+      const skippedCount = res.skippedDuplicates + (res.skippedSimilar ?? 0);
+      setImportMessage({
+        type: 'ok',
+        text: `${formatPersianNumber(res.added.length)} سوال جدید با موفقیت ذخیره شد${
+          skippedCount > 0 ? ` (${formatPersianNumber(skippedCount)} مورد تکراری نادیده گرفته شد)` : ''
+        }.`,
+      });
+      clearImportPreview();
+    } catch (err) {
+      setImportMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'خطا در ثبت سوالات انتخاب‌شده.',
+      });
+    } finally {
+      setIsCommittingImport(false);
+    }
+  };
+
+  const filteredImportRows = useMemo(() => {
+    if (!importAnalysis) return [];
+    if (importFilter === 'ALL') return importAnalysis.rows;
+    return importAnalysis.rows.filter((r) => r.status === importFilter);
+  }, [importAnalysis, importFilter]);
+
+  const delimiterLabel =
+    importDelimiter === ';'
+      ? 'سمی‌کالن (;)'
+      : importDelimiter === '\t'
+        ? 'تب (TSV)'
+        : importDelimiter === ','
+          ? 'کاما (,)'
+          : null;
 
   return (
     <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
@@ -1149,6 +1324,41 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 placeholder="صورت سوال چهارگزینه‌ای را بنویسید..."
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
+              {mDuplicateCheck && (
+                <div
+                  className={`mt-2.5 flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs leading-relaxed ${
+                    mDuplicateCheck.kind === 'exact'
+                      ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                      : 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)]'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="font-semibold">
+                      {mDuplicateCheck.kind === 'exact'
+                        ? `سوال تکراری دقیق شناسایی شد (${formatPersianNumber(Math.round(mDuplicateCheck.score * 100))}٪ شباهت)`
+                        : `هشدار شباهت بالا با یک سوال موجود (${formatPersianNumber(Math.round(mDuplicateCheck.score * 100))}٪ شباهت)`}
+                    </p>
+                    <p className="opacity-90">{mDuplicateCheck.reason}</p>
+                    {mDuplicateCheck.matchedItem && (
+                      <p className="text-[11px] opacity-90">
+                        مورد منطبق: «{mDuplicateCheck.matchedItem.questionText}»
+                      </p>
+                    )}
+                    {mDuplicateCheck.kind === 'similar' && (
+                      <label className="pt-1 flex items-center gap-2 font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mAllowSimilarOverride}
+                          onChange={(e) => setMAllowSimilarOverride(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--accent)] rounded cursor-pointer"
+                        />
+                        <span>با علم به شباهت، به‌عنوان سوال مستقل ثبت شود</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2.5">
@@ -1178,6 +1388,11 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   />
                 </div>
               ))}
+              {mHasDuplicateOptions && (
+                <p className="text-xs text-[var(--danger-text)]">
+                  گزینه‌های تکراری شناسایی شد؛ هر چهار گزینه باید متفاوت باشند.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1237,7 +1452,12 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+              disabled={
+                mHasDuplicateOptions ||
+                mDuplicateCheck?.kind === 'exact' ||
+                (mDuplicateCheck?.kind === 'similar' && !mAllowSimilarOverride)
+              }
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>ذخیره دائمی در بانک سوالات</span>
@@ -1247,51 +1467,383 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       )}
 
       {activeTab === 'import' && (
-        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-5 shadow-[var(--card-shadow)]">
-          <div>
-            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
-              ورود دسته‌جمعی سوالات از فایل
-            </h2>
-            <p className="mt-1 text-sm text-[var(--text-secondary)] leading-relaxed">
-              می‌توانید فهرست سوالات خود را در قالب فایل <span className="font-mono">CSV</span> (سازگار با اکسل ویندوز) یا <span className="font-mono">JSON</span> بارگذاری کنید تا به‌صورت خودکار موارد غیرتکراری به دیتابیس اضافه شوند.
-            </p>
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 md:p-8 space-y-6 shadow-[var(--card-shadow)]">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
+                ورود دسته‌جمعی سوالات از فایل با پیش‌نمایش هوشمند
+              </h2>
+              <p className="mt-1 text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+                فایل <span className="font-mono">CSV</span> / <span className="font-mono">TSV</span> اکسل یا <span className="font-mono">JSON</span> کامل (با پشتیبانی از ۱۶ دسته‌بندی، ۱۰ سطح سختی، فرمول LaTeX، شکل و نمودار) را بارگذاری کنید. پیش از ذخیره، تمام ردیف‌ها با بانک فعلی و ردیف‌های همین فایل برای کشف تکراری و خطا بررسی می‌شوند.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    'dananama-sample.csv',
+                    buildSampleCsvContent(),
+                    'text/csv;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--success-ink)]" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>دانلود نمونه CSV اکسل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    'dananama-sample.json',
+                    buildSampleJsonContent(),
+                    'application/json;charset=utf-8'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <FileJson className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>دانلود نمونه JSON کامل</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer">
+          {/* Drag & Drop File Upload Zone */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={handleDropFile}
+            className={`rounded-xl border-2 border-dashed p-6 sm:p-8 text-center transition-colors ${
+              isDraggingFile
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-input)]'
+            }`}
+          >
+            <FileUp className="w-8 h-8 mx-auto text-[var(--accent-ink)]" aria-hidden="true" />
+            <p className="mt-2.5 text-sm font-medium text-[var(--text-primary)]">
+              فایل سوالات را اینجا بکشید و رها کنید یا از سیستم انتخاب نمایید
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              پشتیبانی از جداکننده کاما، سمی‌کالن و تب، سلول‌های چندخطی اکسل، ارقام فارسی و ستون‌های فرمول/شکل/نمودار
+            </p>
+            <label className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer">
               <FileUp className="w-4 h-4" aria-hidden="true" />
-              <span>انتخاب فایل JSON یا CSV</span>
+              <span>انتخاب فایل JSON / CSV / TSV</span>
               <input
                 type="file"
-                accept=".json,.csv,application/json,text/csv"
+                accept=".json,.csv,.tsv,application/json,text/csv,text/tab-separated-values"
                 onChange={handleFileUpload}
                 className="sr-only"
               />
             </label>
-
-            <button
-              type="button"
-              onClick={() => {
-                const sampleCsv =
-                  '\uFEFFcategory,questionText,option1,option2,option3,option4,correctIndex,explanation,sourceName,sourceUrl,difficulty\n' +
-                  '"جغرافیا و ملل","پایتخت کشور ایسلند کدام شهر است؟","اسلو","ریکیاویک","هلسینکی","کپنهاگ",2,"ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.","Encyclopaedia Britannica","https://www.britannica.com/place/Reykjavik","سطح ۲"\n';
-                downloadTextFile('dananama-sample.csv', sampleCsv, 'text/csv;charset=utf-8');
-              }}
-              className="px-4 py-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-            >
-              دانلود فایل نمونه CSV
-            </button>
           </div>
 
           {importMessage && (
             <div
-              className={`rounded-lg border px-4 py-3 text-xs ${
+              className={`rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 ${
                 importMessage.type === 'ok'
                   ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
-                  : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                  : importMessage.type === 'backup'
+                    ? 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)]'
+                    : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
               }`}
             >
-              {importMessage.text}
+              <span>{importMessage.text}</span>
+              {importMessage.type === 'backup' && onNavigateBackup && (
+                <button
+                  type="button"
+                  onClick={onNavigateBackup}
+                  className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-medium hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+                >
+                  رفتن به بخش شبکه و پشتیبان
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Full Pre-Commit Preview Table */}
+          {importAnalysis && (
+            <div className="space-y-4 pt-4 border-t border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    گزارش پیش‌نمایش فایل: {importFileName}
+                  </span>
+                  {importFormat && (
+                    <span className="font-mono px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-primary)] uppercase">
+                      {importFormat}
+                    </span>
+                  )}
+                  {delimiterLabel && (
+                    <span>جداکننده تشخیص‌داده‌شده: {delimiterLabel}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={clearImportPreview}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--danger-ink)] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>پاک‌کردن پیش‌نمایش</span>
+                </button>
+              </div>
+
+              {/* Summary Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3.5 py-2.5">
+                  <span className="text-[var(--text-muted)] block">کل ردیف‌ها</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatPersianNumber(importAnalysis.counts.total)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3.5 py-2.5">
+                  <span className="text-[var(--success-text)] block">آماده ثبت</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--success-ink)] tabular-nums">
+                    {formatPersianNumber(importAnalysis.counts.ready)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5">
+                  <span className="text-[var(--warning-text)] block">مشابه (نیازمند بررسی)</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--warning-text)] tabular-nums">
+                    {formatPersianNumber(importAnalysis.counts.similar)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5">
+                  <span className="text-[var(--danger-text)] block">تکراری دقیق (مسدود)</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--danger-text)] tabular-nums">
+                    {formatPersianNumber(importAnalysis.counts.duplicate)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+                  <span className="text-[var(--text-secondary)] block">نامعتبر</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatPersianNumber(importAnalysis.counts.invalid)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Filter Tabs + Quick Selection */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)]">
+                  {(
+                    [
+                      ['ALL', 'همه', importAnalysis.counts.total],
+                      ['READY', 'آماده', importAnalysis.counts.ready],
+                      ['SIMILAR', 'مشابه', importAnalysis.counts.similar],
+                      ['DUPLICATE', 'تکراری', importAnalysis.counts.duplicate],
+                      ['INVALID', 'نامعتبر', importAnalysis.counts.invalid],
+                    ] as const
+                  ).map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setImportFilter(key)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                        importFilter === key
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {label} ({formatPersianNumber(count)})
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllReady}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    انتخاب همه آماده
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportSelectedRows(new Set())}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    لغو انتخاب همه
+                  </button>
+                </div>
+              </div>
+
+              {/* Preview Data Table */}
+              <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                <table className="w-full text-right text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
+                      <th className="py-2.5 px-3 font-semibold w-10 text-center">ثبت</th>
+                      <th className="py-2.5 px-3 font-semibold w-12">ردیف</th>
+                      <th className="py-2.5 px-3 font-semibold">متن سوال و رسانه</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">دسته‌بندی</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">سختی</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">وضعیت</th>
+                      <th className="py-2.5 px-3 font-semibold">توضیح / سوال مشابه</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {filteredImportRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="py-8 text-center text-xs text-[var(--text-muted)]"
+                        >
+                          ردیفی در این فیلتر وجود ندارد.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredImportRows.map((row) => {
+                        const isLocked = row.status === 'DUPLICATE' || row.status === 'INVALID';
+                        const isChecked = importSelectedRows.has(row.rowNumber);
+                        const diffMeta = getDifficultyMeta(row.input.difficulty);
+                        const mediaTags = [
+                          row.input.media?.formulaLatex ? 'فرمول' : '',
+                          row.input.media?.imageUrl ? 'تصویر' : '',
+                          row.input.media?.chart ? 'نمودار' : '',
+                        ].filter(Boolean);
+
+                        const statusBadgeClass =
+                          row.status === 'READY'
+                            ? 'bg-[var(--success-soft)] text-[var(--success-ink)] border-[var(--success-border)]'
+                            : row.status === 'SIMILAR'
+                              ? 'bg-[var(--warning-soft)] text-[var(--warning-text)] border-[var(--warning-border)]'
+                              : row.status === 'DUPLICATE'
+                                ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-[var(--danger-border)]'
+                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
+
+                        const statusLabel =
+                          row.status === 'READY'
+                            ? 'آماده'
+                            : row.status === 'SIMILAR'
+                              ? 'مشابه'
+                              : row.status === 'DUPLICATE'
+                                ? 'تکراری'
+                                : 'نامعتبر';
+
+                        return (
+                          <tr
+                            key={row.rowNumber}
+                            data-difficulty-level={diffMeta.level}
+                            className={`diff-row-accent ${
+                              isLocked ? 'opacity-70 bg-[var(--bg-input)]/40' : 'hover:bg-[var(--bg-input)]'
+                            }`}
+                          >
+                            <td className="py-3 px-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked && !isLocked}
+                                disabled={isLocked}
+                                onChange={() => toggleImportRow(row.rowNumber, row.status)}
+                                aria-label={`انتخاب ردیف ${row.rowNumber}`}
+                                className="h-4 w-4 accent-[var(--accent)] rounded cursor-pointer disabled:cursor-not-allowed"
+                              />
+                            </td>
+                            <td className="py-3 px-3 tabular-nums text-[var(--text-muted)]">
+                              {formatPersianNumber(row.rowNumber)}
+                            </td>
+                            <td className="py-3 px-3 max-w-sm">
+                              <p className="text-[var(--text-primary)] font-medium leading-relaxed line-clamp-2">
+                                {row.input.questionText || '—'}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                                <span>پاسخ: {row.input.options[row.input.correctIndex] || '—'}</span>
+                                {mediaTags.length > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="text-[var(--accent-ink)] font-medium">
+                                      {mediaTags.join(' / ')}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap text-[var(--text-secondary)]">
+                              {row.input.category}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <DifficultyBadge
+                                difficulty={row.input.difficulty}
+                                showPoints={false}
+                                showTierTitle={false}
+                                compact={true}
+                              />
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass}`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 max-w-xs space-y-1 text-[11px] leading-relaxed">
+                              {row.reason && (
+                                <p className="text-[var(--text-primary)]">{row.reason}</p>
+                              )}
+                              {row.matchedQuestionText && (
+                                <p className="text-[var(--text-muted)] line-clamp-2">
+                                  منطبق با: «{row.matchedQuestionText}»
+                                  {row.duplicateSource === 'file' ? ' (در همین فایل)' : ' (در بانک)'}
+                                </p>
+                              )}
+                              {row.warnings.map((w, idx) => (
+                                <p key={idx} className="text-[var(--warning-text)]">
+                                  {w}
+                                </p>
+                              ))}
+                              {!row.reason && row.warnings.length === 0 && (
+                                <span className="text-[var(--text-muted)]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Commit Action Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                  تعداد انتخاب‌شده برای ذخیره نهایی:{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {formatPersianNumber(importSelectedRows.size)}
+                  </strong>{' '}
+                  سوال
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={clearImportPreview}
+                    disabled={isCommittingImport}
+                    className="px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importSelectedRows.size === 0 || isCommittingImport}
+                    onClick={() => void handleCommitImport()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {isCommittingImport ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      ثبت {formatPersianNumber(importSelectedRows.size)} سوال انتخاب‌شده
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </section>

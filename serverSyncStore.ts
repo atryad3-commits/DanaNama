@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import {fileURLToPath} from 'url';
+import {normalizeQuestionHash} from './src/utils/deduplication';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -83,25 +84,22 @@ function withLock<T>(task: () => Promise<T>): Promise<T> {
 }
 
 function normalizeHash(questionText: string): string {
-  return questionText
-    .trim()
-    .replace(/[\u200c\u200f\s]+/g, ' ')
-    .replace(/[؟?!.,،؛:«»"']/g, '')
-    .toLowerCase();
+  return normalizeQuestionHash(questionText);
 }
 
 async function readDbFile(): Promise<NetworkDatabaseFile> {
   await fs.mkdir(DATA_DIR, {recursive: true});
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as NetworkDatabaseFile;
+    const parsed = JSON.parse(raw) as NetworkDatabaseFile;
     if (parsed && Array.isArray(parsed.questions)) {
       let upgraded = parsed.schemaVersion !== 3;
       const questions = parsed.questions.map((q) => {
         const normalizedDiff = normalizeServerDifficulty(q.difficulty);
-        if (normalizedDiff !== q.difficulty) {
+        const normalizedH = normalizeHash(q.questionText);
+        if (normalizedDiff !== q.difficulty || normalizedH !== q.hash) {
           upgraded = true;
-          return {...q, difficulty: normalizedDiff};
+          return {...q, difficulty: normalizedDiff, hash: normalizedH};
         }
         return q;
       });

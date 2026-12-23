@@ -1518,6 +1518,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
       {isEditingQuestion && currentQuestion && (
         <QuestionEditorModal
           question={currentQuestion}
+          existingQuestions={questions}
           onClose={() => setIsEditingQuestion(false)}
           onSave={onCorrectQuestion}
         />

@@ -25,12 +25,17 @@ export interface IKnowledgeRepository {
     selectedIndex: number
   ): Promise<{question: KnowledgeQuestion; meta: UserKnowledgeMeta; answerRecord: AnswerRecord}>;
   addQuestions(
-    inputs: NewQuestionInput[]
-  ): Promise<{added: KnowledgeQuestion[]; skippedDuplicates: number}>;
+    inputs: NewQuestionInput[],
+    options?: {skipSimilar?: boolean}
+  ): Promise<{added: KnowledgeQuestion[]; skippedDuplicates: number; skippedSimilar?: number}>;
   correctQuestion(
     updated: KnowledgeQuestion,
     recalculatePastAnswers?: boolean
   ): Promise<{question: KnowledgeQuestion; meta: UserKnowledgeMeta}>;
+  mergeDuplicateQuestions(
+    keepId: string,
+    duplicateIds: string[]
+  ): Promise<{kept: KnowledgeQuestion; removedCount: number}>;
   softDeleteQuestion(questionId: string): Promise<void>;
   exportBackup(): Promise<KnowledgeBackupPayload>;
   restoreBackup(

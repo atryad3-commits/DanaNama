@@ -11,6 +11,14 @@ import {
   exportServerSnapshot,
   getServerSyncInfo,
 } from './serverSyncStore';
+import {
+  addToDuplicateIndex,
+  buildDuplicateIndex,
+  DuplicateCandidateInput,
+  findDuplicateInIndex,
+  hasDuplicateInternalOptions,
+  normalizeQuestionHash,
+} from './src/utils/deduplication';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,11 +154,7 @@ function isQuotaExhaustedError(err: unknown): boolean {
 }
 
 function normalizeQuestionHashServer(questionText: string): string {
-  return questionText
-    .trim()
-    .replace(/[\u200c\u200f\s]+/g, ' ')
-    .replace(/[؟?!.,،؛:«»"']/g, '')
-    .toLowerCase();
+  return normalizeQuestionHash(questionText);
 }
 
 function sanitizeServerHttpUrl(raw: unknown): string | undefined {
@@ -209,19 +213,42 @@ async function mapWithConcurrency<T, R>(
 function deduplicateQuestions(
   candidates: CuratedQuestionOut[],
   excludeHashSet: Set<string>,
-  limit: number
+  limit: number,
+  excludeHints: string[] = []
 ): {items: CuratedQuestionOut[]; filteredCount: number} {
   const items: CuratedQuestionOut[] = [];
   const seen = new Set<string>(excludeHashSet);
+  const dupIndex = buildDuplicateIndex<DuplicateCandidateInput>(
+    excludeHints
+      .map((text, idx) => ({id: `hint_${idx}`, questionText: text}))
+      .filter((x) => Boolean(x.questionText?.trim()))
+  );
   let filteredCount = 0;
 
   for (const q of candidates) {
+    if (hasDuplicateInternalOptions(q.options)) {
+      filteredCount += 1;
+      continue;
+    }
     const hash = normalizeQuestionHashServer(q.questionText);
     if (!hash || seen.has(hash)) {
       filteredCount += 1;
       continue;
     }
+    const fuzzyMatch = findDuplicateInIndex(
+      {questionText: q.questionText, options: q.options, correctIndex: q.correctIndex},
+      dupIndex
+    );
+    if (fuzzyMatch.kind !== 'none') {
+      filteredCount += 1;
+      continue;
+    }
     seen.add(hash);
+    addToDuplicateIndex(dupIndex, {
+      questionText: q.questionText,
+      options: q.options,
+      correctIndex: q.correctIndex,
+    });
     items.push(q);
     if (items.length >= limit) break;
   }
@@ -1311,7 +1338,7 @@ async function curateTurboBulk(params: {
   });
 
   // Top up from zero-quota Wikipedia if deduplication or AI quota reduced count
-  let deduped = deduplicateQuestions(collected, params.excludeHashSet, target);
+  let deduped = deduplicateQuestions(collected, params.excludeHashSet, target, params.excludeHints);
   if (deduped.items.length < target) {
     try {
       const topUpNeeded = Math.min(24, target - deduped.items.length + 4);
@@ -1327,7 +1354,7 @@ async function curateTurboBulk(params: {
       }
       collected.push(...topUp.questions);
       allSources.push(...topUp.groundingSources);
-      deduped = deduplicateQuestions(collected, params.excludeHashSet, target);
+      deduped = deduplicateQuestions(collected, params.excludeHashSet, target, params.excludeHints);
     } catch {
       // keep what we already gathered
     }
@@ -1362,9 +1389,12 @@ async function runMultiMethodCuration(params: {
   preferDirectWiki?: boolean;
   preferPersianOnly?: boolean;
 }) {
-  const excludeHashSet = new Set<string>(params.excludeHashes ?? []);
+  const excludeHashSet = new Set<string>(
+    (params.excludeHashes ?? []).map((h) => normalizeQuestionHashServer(h)).filter(Boolean)
+  );
   for (const hint of params.excludeHints ?? []) {
-    excludeHashSet.add(normalizeQuestionHashServer(hint));
+    const h = normalizeQuestionHashServer(hint);
+    if (h) excludeHashSet.add(h);
   }
 
   if (params.method === 'turbo-bulk') {
@@ -1431,7 +1461,12 @@ async function runMultiMethodCuration(params: {
     rawResult = {...succeeded, quotaHit, usedMethods: [succeeded.usedMethod]};
   }
 
-  const deduped = deduplicateQuestions(rawResult.questions, excludeHashSet, params.count);
+  const deduped = deduplicateQuestions(
+    rawResult.questions,
+    excludeHashSet,
+    params.count,
+    params.excludeHints
+  );
   return {
     ...rawResult,
     questions: deduped.items,

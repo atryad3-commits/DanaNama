@@ -1,5 +1,5 @@
-import React, {useEffect, useState} from 'react';
-import {CheckCircle2, ExternalLink, Globe, Loader2, Save, Sparkles, X} from 'lucide-react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {AlertTriangle, CheckCircle2, ExternalLink, Globe, Loader2, Save, Sparkles, X} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useOnlineStatus} from '../hooks/usePWAInstall';
 import {
@@ -8,6 +8,7 @@ import {
   QuestionCategory,
   QuestionMedia,
 } from '../types/knowledge';
+import {findDuplicateMatch, hasDuplicateInternalOptions} from '../utils/deduplication';
 import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber, sanitizeHttpUrl} from '../utils/importExport';
 import {sanitizeQuestionMedia} from '../utils/media';
@@ -16,6 +17,7 @@ import {QuestionMediaEditor} from './QuestionMediaEditor';
 
 interface QuestionEditorModalProps {
   question: KnowledgeQuestion;
+  existingQuestions?: KnowledgeQuestion[];
   onClose: () => void;
   onSave: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
 }
@@ -32,6 +34,7 @@ interface FactCheckResult {
 
 export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   question,
+  existingQuestions = [],
   onClose,
   onSave,
 }) => {
@@ -67,6 +70,31 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const hasInternalDuplicateOpts = useMemo(
+    () => hasDuplicateInternalOptions(options),
+    [options]
+  );
+
+  const duplicateCheck = useMemo(() => {
+    const trimmed = questionText.trim();
+    if (trimmed.length < 5 || existingQuestions.length === 0) return null;
+    const match = findDuplicateMatch(
+      {
+        id: question.id,
+        questionText: trimmed,
+        options,
+        correctIndex,
+        category,
+      },
+      existingQuestions,
+      {excludeId: question.id}
+    );
+    return match.kind === 'none' ? null : match;
+  }, [questionText, options, correctIndex, category, existingQuestions, question.id]);
+
+  const isBlockedByDuplicate =
+    hasInternalDuplicateOpts || duplicateCheck?.kind === 'exact';
 
   const handleFactCheck = async () => {
     if (!isOnline) {
@@ -126,6 +154,14 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     setError(null);
     if (questionText.trim().length < 5 || options.some((o) => o.trim().length === 0)) {
       setError('متن سوال و هر چهار گزینه باید تکمیل شوند.');
+      return;
+    }
+    if (hasInternalDuplicateOpts) {
+      setError('دو یا چند گزینه یکسان هستند؛ لطفاً چهار گزینه متفاوت وارد کنید.');
+      return;
+    }
+    if (duplicateCheck?.kind === 'exact') {
+      setError('سوال دیگری با همین متن نرمال‌شده یا بازنویسی بسیار نزدیک در بانک وجود دارد.');
       return;
     }
 
@@ -333,6 +369,30 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
               onChange={(e) => setQuestionText(e.target.value)}
               className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] leading-relaxed"
             />
+            {duplicateCheck && (
+              <div
+                className={`mt-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed ${
+                  duplicateCheck.kind === 'exact'
+                    ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                    : 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)]'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">
+                    {duplicateCheck.kind === 'exact'
+                      ? `تعارض تکراری دقیق (${formatPersianNumber(Math.round(duplicateCheck.score * 100))}٪ شباهت)`
+                      : `هشدار شباهت بالا (${formatPersianNumber(Math.round(duplicateCheck.score * 100))}٪ شباهت)`}
+                  </p>
+                  <p className="mt-0.5 opacity-90">{duplicateCheck.reason}</p>
+                  {duplicateCheck.matchedItem && (
+                    <p className="mt-1 text-[11px] opacity-90">
+                      سوال مشابه: «{duplicateCheck.matchedItem.questionText}»
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -362,6 +422,11 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                 />
               </div>
             ))}
+            {hasInternalDuplicateOpts && (
+              <p className="text-xs text-[var(--danger-text)]">
+                گزینه‌های تکراری شناسایی شد؛ هر چهار گزینه باید یکتا باشند.
+              </p>
+            )}
           </div>
 
           <div>
@@ -435,7 +500,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || isBlockedByDuplicate}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] rounded-lg hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" aria-hidden="true" />

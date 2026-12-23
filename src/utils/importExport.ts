@@ -4,8 +4,17 @@ import {
   KnowledgeQuestion,
   NewQuestionInput,
   QuestionCategory,
+  QuestionMedia,
   QuestionOrigin,
 } from '../types/knowledge';
+import {
+  addToDuplicateIndex,
+  buildDuplicateIndex,
+  findDuplicateInIndex,
+  hasDuplicateInternalOptions,
+  normalizePersianText,
+  toAsciiDigits,
+} from './deduplication';
 import {normalizeDifficultyLevel} from './difficulty';
 import {sanitizeQuestionMedia} from './media';
 
@@ -76,59 +85,382 @@ export function questionsToCsv(questions: KnowledgeQuestion[]): string {
     'sourceName',
     'sourceUrl',
     'difficulty',
+    'formulaLatex',
+    'imageUrl',
+    'imageCaption',
+    'chartJson',
     'shownCount',
     'answerCount',
   ];
 
-  const rows = questions.map((q) => [
-    escapeCsvCell(q.category),
-    escapeCsvCell(q.questionText),
-    escapeCsvCell(q.options[0]),
-    escapeCsvCell(q.options[1]),
-    escapeCsvCell(q.options[2]),
-    escapeCsvCell(q.options[3]),
-    String(q.correctIndex + 1),
-    escapeCsvCell(q.explanation),
-    escapeCsvCell(q.sourceName),
-    escapeCsvCell(sanitizeHttpUrl(q.sourceUrl) || ''),
-    escapeCsvCell(q.difficulty),
-    String(q.shownCount),
-    String(q.answerHistory.length),
-  ]);
+  const rows = questions.map((q) => {
+    const chartJson = q.media?.chart ? JSON.stringify(q.media.chart) : '';
+    // Keep external http(s) URLs in CSV cells; omit huge inline base64 data URIs from CSV to keep Excel snappy
+    const safeImageUrl =
+      q.media?.imageUrl && !q.media.imageUrl.toLowerCase().startsWith('data:')
+        ? sanitizeHttpUrl(q.media.imageUrl) || ''
+        : '';
+
+    return [
+      escapeCsvCell(q.category),
+      escapeCsvCell(q.questionText),
+      escapeCsvCell(q.options[0]),
+      escapeCsvCell(q.options[1]),
+      escapeCsvCell(q.options[2]),
+      escapeCsvCell(q.options[3]),
+      String(q.correctIndex + 1),
+      escapeCsvCell(q.explanation),
+      escapeCsvCell(q.sourceName),
+      escapeCsvCell(sanitizeHttpUrl(q.sourceUrl) || ''),
+      escapeCsvCell(q.difficulty),
+      escapeCsvCell(q.media?.formulaLatex || ''),
+      escapeCsvCell(safeImageUrl),
+      escapeCsvCell(q.media?.imageCaption || ''),
+      escapeCsvCell(chartJson),
+      String(q.shownCount),
+      String(q.answerHistory.length),
+    ];
+  });
 
   // UTF-8 BOM for clean Persian rendering in Windows Excel
   return '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
 
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
+export function buildSampleCsvContent(): string {
+  const header = [
+    'category',
+    'questionText',
+    'option1',
+    'option2',
+    'option3',
+    'option4',
+    'correctIndex',
+    'explanation',
+    'sourceName',
+    'sourceUrl',
+    'difficulty',
+    'formulaLatex',
+    'imageUrl',
+    'imageCaption',
+    'chartJson',
+  ].join(',');
+
+  const sampleChart = JSON.stringify({
+    type: 'bar',
+    title: 'تعداد قمرهای شناخته‌شده چند سیاره (نمونه)',
+    points: [
+      {label: 'زمین', value: 1},
+      {label: 'مریخ', value: 2},
+      {label: 'مشتری', value: 95},
+      {label: 'زحل', value: 146},
+    ],
+  });
+
+  const rows = [
+    [
+      'جغرافیا و ملل',
+      'پایتخت کشور ایسلند کدام شهر است؟',
+      'اسلو',
+      'ریکیاویک',
+      'هلسینکی',
+      'کپنهاگ',
+      '2',
+      'ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.',
+      'Encyclopaedia Britannica',
+      'https://www.britannica.com/place/Reykjavik',
+      'سطح ۲',
+      '',
+      '',
+      '',
+      '',
+    ],
+    [
+      'فیزیک و شیمی',
+      'در رابطه هم‌ارزی جرم و انرژی اینشتین، کمیت c بیانگر چیست؟',
+      'شتاب گرانش',
+      'ثابت پلانک',
+      'سرعت نور در خلأ',
+      'بار الکترون',
+      '3',
+      'در رابطه معروف E = mc^2، نماد c برابر سرعت نور در خلأ است.',
+      'NIST Reference',
+      'https://physics.nist.gov',
+      'سطح ۴',
+      'E = m c^2',
+      '',
+      '',
+      '',
+    ],
+    [
+      'نجوم و فضا',
+      'بر اساس نمودار مقایسه‌ای زیر، کدام سیاره بیشترین تعداد قمر شناخته‌شده را دارد؟',
+      'زمین',
+      'مریخ',
+      'مشتری',
+      'زحل',
+      '4',
+      'بر پایه آمار ارائه‌شده در نمودار، سیاره زحل بیشترین تعداد قمر شناخته‌شده را دارد.',
+      'NASA Solar System',
+      'https://science.nasa.gov/solar-system/',
+      'سطح ۳',
+      '',
+      '',
+      '',
+      sampleChart,
+    ],
+  ];
+
+  return (
+    '\uFEFF' +
+    [
+      header,
+      ...rows.map((r) => r.map((cell) => escapeCsvCell(cell)).join(',')),
+    ].join('\n')
+  );
+}
+
+export function buildSampleJsonContent(): string {
+  const sample = [
+    {
+      category: QuestionCategory.Geography,
+      difficulty: DifficultyLevel.Level2,
+      questionText: 'پایتخت کشور ایسلند کدام شهر است؟',
+      options: ['اسلو', 'ریکیاویک', 'هلسینکی', 'کپنهاگ'],
+      correctIndex: 1,
+      explanation: 'ریکیاویک شمالی‌ترین پایتخت یک کشور مستقل در جهان است.',
+      sourceName: 'Encyclopaedia Britannica',
+      sourceUrl: 'https://www.britannica.com/place/Reykjavik',
+    },
+    {
+      category: QuestionCategory.PhysicsChemistry,
+      difficulty: DifficultyLevel.Level6,
+      questionText: 'در معادله گرمای ویژه، اگر جرم و اختلاف دما دو برابر شوند، گرمای مبادله‌شده چند برابر می‌شود؟',
+      options: ['۲ برابر', '۳ برابر', '۴ برابر', 'تغییر نمی‌کند'],
+      correctIndex: 2,
+      explanation: 'با توجه به رابطه خطی Q = mcΔT، دو برابر شدن هم‌زمان m و ΔT گرما را ۴ برابر می‌کند.',
+      sourceName: 'کتاب مبانی فیزیک',
+      media: {
+        formulaLatex: 'Q = m c \\Delta T',
+      },
+    },
+    {
+      category: QuestionCategory.MathLogic,
+      difficulty: DifficultyLevel.Level7,
+      questionText: 'با توجه به نمودار تابع نمایش‌داده‌شده، کمینه مقدار تابع در کدام نقطه رخ می‌دهد؟',
+      options: ['x = -2', 'x = 0', 'x = 2', 'x = 4'],
+      correctIndex: 1,
+      explanation: 'تابع سهمی f(x) = x^2 - 1 در نقطه x = 0 دارای مقدار کمینه برابر 1- است.',
+      sourceName: 'آرشیو تحلیلی دانانما',
+      media: {
+        formulaLatex: 'f(x) = x^2 - 1',
+        chart: {
+          type: 'function',
+          title: 'نمودار تابع سهمی',
+          xLabel: 'x',
+          yLabel: 'f(x)',
+          expression: 'x^2 - 1',
+          xMin: -4,
+          xMax: 4,
+        },
+      },
+    },
+  ];
+  return JSON.stringify(sample, null, 2);
+}
+
+const CATEGORY_ALIASES: Array<{keywords: string[]; category: QuestionCategory}> = [
+  {keywords: ['تاریخ', 'تمدن', 'باستان', 'history'], category: QuestionCategory.History},
+  {keywords: ['علوم و فناوری', 'علم', 'دانش', 'science'], category: QuestionCategory.ScienceTech},
+  {keywords: ['جغرافیا', 'ملل', 'کشور', 'پایتخت', 'geography'], category: QuestionCategory.Geography},
+  {keywords: ['ادبیات', 'شعر', 'هنر', 'نقاشی', 'literature', 'art'], category: QuestionCategory.LiteratureArt},
+  {keywords: ['نجوم', 'فضا', 'ستاره', 'سیاره', 'astronomy', 'space'], category: QuestionCategory.Astronomy},
+  {keywords: ['طبیعت', 'زیست', 'جانور', 'گیاه', 'nature', 'bio'], category: QuestionCategory.NatureBiology},
+  {keywords: ['اقتصاد', 'جامعه', 'بازار', 'economy', 'society'], category: QuestionCategory.EconomySociety},
+  {keywords: ['ورزش', 'فرهنگ عمومی', 'فوتبال', 'المپیک', 'sport'], category: QuestionCategory.SportsCulture},
+  {keywords: ['فیزیک', 'شیمی', 'physics', 'chemistry'], category: QuestionCategory.PhysicsChemistry},
+  {keywords: ['پزشکی', 'سلامت', 'بهداشت', 'medicine', 'health'], category: QuestionCategory.MedicineHealth},
+  {keywords: ['ریاضی', 'منطق', 'هندسه', 'جبر', 'math', 'logic'], category: QuestionCategory.MathLogic},
+  {keywords: ['فناوری اطلاعات', 'کامپیوتر', 'رایانه', 'هوش مصنوعی', 'برنامه نویسی', 'software', 'ai', 'it'], category: QuestionCategory.DigitalAI},
+  {keywords: ['سینما', 'موسیقی', 'فیلم', 'cinema', 'music'], category: QuestionCategory.CinemaMusic},
+  {keywords: ['معماری', 'آثار تاریخی', 'بنا', 'architecture'], category: QuestionCategory.ArchitectureHeritage},
+  {keywords: ['فلسفه', 'اندیشه', 'philosophy'], category: QuestionCategory.PhilosophyThought},
+  {keywords: ['ایران شناسی', 'تمدن ایرانی', 'ایران', 'iran'], category: QuestionCategory.IranianStudies},
+];
+
+const NORMALIZED_CATEGORY_MAP = new Map<string, QuestionCategory>(
+  Object.values(QuestionCategory).map((c) => [normalizePersianText(c), c])
+);
+
+export function resolveImportedCategory(raw: string): {
+  category: QuestionCategory;
+  warning?: string;
+} {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return {
+      category: QuestionCategory.ScienceTech,
+      warning: 'دسته‌بندی خالی بود؛ پیش‌فرض «علوم و فناوری» قرار گرفت.',
+    };
+  }
+  const exactNorm = normalizePersianText(trimmed);
+  const direct = NORMALIZED_CATEGORY_MAP.get(exactNorm);
+  if (direct) return {category: direct};
+
+  for (const entry of CATEGORY_ALIASES) {
+    if (entry.keywords.some((kw) => exactNorm.includes(normalizePersianText(kw)))) {
+      return {
+        category: entry.category,
+        warning: `دسته «${trimmed}» به «${entry.category}» نگاشت شد.`,
+      };
+    }
+  }
+
+  return {
+    category: QuestionCategory.ScienceTech,
+    warning: `دسته «${trimmed}» شناخته نشد؛ پیش‌فرض «علوم و فناوری» انتخاب شد.`,
+  };
+}
+
+function detectCsvDelimiter(raw: string): string {
+  const firstLines = raw.split(/\r?\n/).slice(0, 5).join('\n');
+  let commas = 0;
+  let semis = 0;
+  let tabs = 0;
+  let inQuotes = false;
+  for (let i = 0; i < firstLines.length; i += 1) {
+    const ch = firstLines[i];
+    if (ch === '"') {
+      if (inQuotes && firstLines[i + 1] === '"') i += 1;
+      else inQuotes = !inQuotes;
+    } else if (!inQuotes) {
+      if (ch === ',') commas += 1;
+      else if (ch === ';') semis += 1;
+      else if (ch === '\t') tabs += 1;
+    }
+  }
+  if (tabs > commas && tabs > semis) return '\t';
+  if (semis > commas) return ';';
+  return ',';
+}
+
+/**
+ * Full RFC-4180 CSV parser supporting multi-line quoted cells, escaped quotes, and custom delimiters.
+ */
+function parseCsvRows(raw: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
+      if (inQuotes && next === '"') {
+        cell += '"';
         i += 1;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === ',' && !inQuotes) {
-      result.push(current.trim());
-      current = '';
+    } else if (ch === delimiter && !inQuotes) {
+      row.push(cell.trim());
+      cell = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && next === '\n') i += 1;
+      row.push(cell.trim());
+      if (row.some((c) => c.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      cell = '';
     } else {
-      current += ch;
+      cell += ch;
     }
   }
-  result.push(current.trim());
-  return result;
+
+  row.push(cell.trim());
+  if (row.some((c) => c.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+export interface ParsedImportedDraft {
+  rowNumber: number;
+  input: NewQuestionInput;
+  warnings: string[];
+  errors: string[];
+}
+
+export type ImportRowStatus = 'READY' | 'SIMILAR' | 'DUPLICATE' | 'INVALID';
+
+export interface ImportPreviewRow {
+  rowNumber: number;
+  input: NewQuestionInput;
+  status: ImportRowStatus;
+  selected: boolean;
+  warnings: string[];
+  errors: string[];
+  duplicateSource?: 'bank' | 'file';
+  matchedQuestionText?: string;
+  similarityScore?: number;
+  reason?: string;
+}
+
+export interface ImportAnalysisResult {
+  rows: ImportPreviewRow[];
+  counts: {
+    total: number;
+    ready: number;
+    similar: number;
+    duplicate: number;
+    invalid: number;
+  };
+}
+
+function parseCorrectIndex(raw: unknown, isCsvOneBased: boolean): {index: number; error?: string} {
+  const str = toAsciiDigits(String(raw ?? '')).trim();
+  if (!str) return {index: 0, error: 'شماره گزینه صحیح مشخص نشده است.'};
+  const num = Number(str);
+  if (!Number.isInteger(num)) {
+    return {index: 0, error: `شماره گزینه صحیح نامعتبر است (${str}).`};
+  }
+  if (isCsvOneBased) {
+    if (num >= 1 && num <= 4) return {index: num - 1};
+    if (num === 0) return {index: 0};
+    return {index: 0, error: `شماره گزینه صحیح باید بین ۱ تا ۴ باشد (${str}).`};
+  }
+  if (num >= 0 && num <= 3) return {index: num};
+  if (num === 4) return {index: 3};
+  return {index: 0, error: `اندیس گزینه صحیح باید بین ۰ تا ۳ باشد (${str}).`};
+}
+
+function parseOptionalChartJson(raw: unknown): {chart?: QuestionMedia['chart']; error?: string} {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw === 'object') {
+    return {chart: raw as QuestionMedia['chart']};
+  }
+  const trimmed = String(raw).trim();
+  if (!trimmed) return {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object') {
+      return {error: 'ساختار JSON نمودار معتبر نیست.'};
+    }
+    return {chart: parsed as QuestionMedia['chart']};
+  } catch {
+    return {error: 'خطا در خواندن JSON نمودار.'};
+  }
 }
 
 export function parseImportedQuestionsText(raw: string, fileName: string): {
   isBackupPayload: boolean;
   backupPayload?: KnowledgeBackupPayload;
+  drafts: ParsedImportedDraft[];
   questions: NewQuestionInput[];
+  detectedFormat: 'json' | 'csv' | 'backup';
+  detectedDelimiter?: string;
 } {
   const trimmed = raw.replace(/^\uFEFF/, '').trim();
   if (!trimmed) {
@@ -136,7 +468,13 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
   }
 
   if (fileName.toLowerCase().endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    const parsed = JSON.parse(trimmed) as unknown;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('ساختار فایل JSON معتبر نیست؛ لطفاً نحو کاماها و کوتیشن‌ها را بررسی کنید.');
+    }
+
     if (
       parsed &&
       typeof parsed === 'object' &&
@@ -148,130 +486,348 @@ export function parseImportedQuestionsText(raw: string, fileName: string): {
       return {
         isBackupPayload: true,
         backupPayload: backup,
+        drafts: [],
         questions: [],
+        detectedFormat: 'backup',
       };
     }
 
     const list = Array.isArray(parsed)
       ? parsed
-      : parsed && typeof parsed === 'object' && 'questions' in parsed && Array.isArray((parsed as {questions: unknown[]}).questions)
+      : parsed &&
+          typeof parsed === 'object' &&
+          'questions' in parsed &&
+          Array.isArray((parsed as {questions: unknown[]}).questions)
         ? (parsed as {questions: unknown[]}).questions
         : null;
 
     if (!list) {
-      throw new Error('فرمت فایل JSON قابل شناسایی نیست.');
+      throw new Error('فرمت فایل JSON قابل شناسایی نیست (باید آرایه‌ای از سوالات باشد).');
     }
 
-    const mapped: NewQuestionInput[] = [];
-    for (const item of list) {
-      if (!item || typeof item !== 'object') continue;
+    const drafts: ParsedImportedDraft[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      const warnings: string[] = [];
+      const errors: string[] = [];
+
+      if (!item || typeof item !== 'object') {
+        drafts.push({
+          rowNumber: i + 1,
+          warnings,
+          errors: ['ساختار این ردیف یک آبجکت JSON معتبر نیست.'],
+          input: {
+            category: QuestionCategory.ScienceTech,
+            questionText: '',
+            options: ['', '', '', ''],
+            correctIndex: 0,
+            explanation: '',
+            sourceName: 'فایل JSON',
+            difficulty: DifficultyLevel.Level5,
+            origin: QuestionOrigin.Import,
+          },
+        });
+        continue;
+      }
+
       const obj = item as Record<string, unknown>;
       const qText = String(obj.questionText || obj.question || '').trim();
       const opts = Array.isArray(obj.options)
-        ? obj.options.map((x) => String(x).trim())
-        : [obj.option1, obj.option2, obj.option3, obj.option4]
-            .filter((x) => x !== undefined)
-            .map((x) => String(x).trim());
-      if (!qText || opts.length !== 4) continue;
+        ? obj.options.map((x) => String(x ?? '').trim())
+        : [obj.option1, obj.option2, obj.option3, obj.option4].map((x) => String(x ?? '').trim());
 
-      let cIdx = Number(obj.correctIndex ?? obj.answerIndex ?? 0);
-      if (!Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) cIdx = 0;
+      const paddedOptions: [string, string, string, string] = [
+        opts[0] || '',
+        opts[1] || '',
+        opts[2] || '',
+        opts[3] || '',
+      ];
 
-      const catCandidate = String(obj.category || '');
-      const category = Object.values(QuestionCategory).includes(catCandidate as QuestionCategory)
-        ? (catCandidate as QuestionCategory)
-        : QuestionCategory.ScienceTech;
+      if (qText.length < 5) {
+        errors.push('متن سوال خالی است یا کمتر از ۵ نویسه دارد.');
+      }
+      if (opts.length !== 4 || paddedOptions.some((o) => !o)) {
+        errors.push('هر چهار گزینه پاسخ باید تکمیل شده باشند.');
+      } else if (hasDuplicateInternalOptions(paddedOptions)) {
+        errors.push('دو یا چند گزینه درون این سوال تکراری هستند.');
+      }
 
-      const difficulty = normalizeDifficultyLevel(obj.difficulty, DifficultyLevel.Level5);
+      const cRes = parseCorrectIndex(obj.correctIndex ?? obj.answerIndex ?? 0, false);
+      if (cRes.error) errors.push(cRes.error);
 
-      mapped.push({
-        category,
-        questionText: qText,
-        options: opts as [string, string, string, string],
-        correctIndex: cIdx,
-        explanation: String(obj.explanation || 'از طریق ورود فایل اضافه شده است.'),
-        sourceName: String(obj.sourceName || obj.source || 'فایل واردشده'),
-        sourceUrl:
-          typeof obj.sourceUrl === 'string' ? sanitizeHttpUrl(obj.sourceUrl) : undefined,
-        difficulty,
-        media: sanitizeQuestionMedia(
-          obj.media ?? {
-            formulaLatex: obj.formulaLatex,
-            imageUrl: obj.imageUrl,
-            imageCaption: obj.imageCaption,
-            chart: obj.chart,
-          }
-        ),
-        origin: QuestionOrigin.Import,
+      const catRes = resolveImportedCategory(String(obj.category || ''));
+      if (catRes.warning) warnings.push(catRes.warning);
+
+      const diffRaw = obj.difficulty;
+      const difficulty = normalizeDifficultyLevel(diffRaw, DifficultyLevel.Level5);
+      if (diffRaw !== undefined && String(diffRaw).trim() === '') {
+        warnings.push('سطح سختی خالی بود؛ سطح ۵ در نظر گرفته شد.');
+      }
+
+      const chartRes = parseOptionalChartJson(
+        (obj.media && typeof obj.media === 'object'
+          ? (obj.media as Record<string, unknown>).chart
+          : undefined) ??
+          obj.chart ??
+          obj.chartJson
+      );
+      if (chartRes.error) errors.push(chartRes.error);
+
+      const mediaObj =
+        obj.media && typeof obj.media === 'object'
+          ? (obj.media as Record<string, unknown>)
+          : undefined;
+
+      const cleanMedia = sanitizeQuestionMedia({
+        formulaLatex: mediaObj?.formulaLatex ?? obj.formulaLatex,
+        imageUrl: mediaObj?.imageUrl ?? obj.imageUrl,
+        imageCaption: mediaObj?.imageCaption ?? obj.imageCaption,
+        chart: chartRes.chart,
+      });
+
+      drafts.push({
+        rowNumber: i + 1,
+        warnings,
+        errors,
+        input: {
+          category: catRes.category,
+          questionText: qText,
+          options: paddedOptions,
+          correctIndex: cRes.index,
+          explanation: String(obj.explanation || 'از طریق ورود فایل JSON اضافه شده است.').trim(),
+          sourceName: String(obj.sourceName || obj.source || 'فایل JSON کاربر').trim(),
+          sourceUrl:
+            typeof obj.sourceUrl === 'string' ? sanitizeHttpUrl(obj.sourceUrl) : undefined,
+          difficulty,
+          media: cleanMedia,
+          origin: QuestionOrigin.Import,
+        },
       });
     }
 
-    if (mapped.length === 0) {
-      throw new Error('هیچ سوال معتبری در فایل JSON یافت نشد.');
+    if (drafts.length === 0) {
+      throw new Error('هیچ سوالی در فایل JSON یافت نشد.');
     }
 
-    return {isBackupPayload: false, questions: mapped};
+    return {
+      isBackupPayload: false,
+      drafts,
+      questions: drafts.filter((d) => d.errors.length === 0).map((d) => d.input),
+      detectedFormat: 'json',
+    };
   }
 
-  // CSV parsing
-  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) {
-    throw new Error('فایل CSV باید شامل ردیف سرستون و حداقل یک سوال باشد.');
+  // RFC-4180 CSV / TSV parsing
+  const delimiter = detectCsvDelimiter(trimmed);
+  const rows = parseCsvRows(trimmed, delimiter);
+  if (rows.length < 2) {
+    throw new Error('فایل CSV باید شامل ردیف سرستون و حداقل یک ردیف سوال باشد.');
   }
 
-  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
-  const mapped: NewQuestionInput[] = [];
+  const headers = rows[0].map((h) => normalizePersianText(h));
+  const drafts: ParsedImportedDraft[] = [];
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const cols = parseCsvLine(lines[i]);
+  for (let i = 1; i < rows.length; i += 1) {
+    const cols = rows[i];
+    const warnings: string[] = [];
+    const errors: string[] = [];
+
     const getCol = (names: string[], fallbackIdx: number) => {
       for (const n of names) {
-        const idx = headers.indexOf(n.toLowerCase());
+        const target = normalizePersianText(n);
+        const idx = headers.indexOf(target);
         if (idx !== -1 && cols[idx] !== undefined) return cols[idx];
       }
       return cols[fallbackIdx] ?? '';
     };
 
-    const qText = getCol(['questiontext', 'question', 'سوال'], 1).trim();
-    const o1 = getCol(['option1', 'a', 'گزینه۱'], 2).trim();
-    const o2 = getCol(['option2', 'b', 'گزینه۲'], 3).trim();
-    const o3 = getCol(['option3', 'c', 'گزینه۳'], 4).trim();
-    const o4 = getCol(['option4', 'd', 'گزینه۴'], 5).trim();
+    const qText = getCol(['questiontext', 'question', 'سوال', 'متن سوال'], 1).trim();
+    const o1 = getCol(['option1', 'a', 'گزینه 1', 'گزینه۱'], 2).trim();
+    const o2 = getCol(['option2', 'b', 'گزینه 2', 'گزینه۲'], 3).trim();
+    const o3 = getCol(['option3', 'c', 'گزینه 3', 'گزینه۳'], 4).trim();
+    const o4 = getCol(['option4', 'd', 'گزینه 4', 'گزینه۴'], 5).trim();
+    const paddedOptions: [string, string, string, string] = [o1, o2, o3, o4];
 
-    if (!qText || !o1 || !o2 || !o3 || !o4) continue;
-
-    const rawCorrect = Number(getCol(['correctindex', 'correct', 'پاسخ'], 6));
-    let correctIndex = 0;
-    if (rawCorrect >= 1 && rawCorrect <= 4) {
-      correctIndex = Math.trunc(rawCorrect) - 1;
-    } else if (rawCorrect >= 0 && rawCorrect <= 3) {
-      correctIndex = Math.trunc(rawCorrect);
+    if (qText.length < 5) {
+      errors.push('متن سوال خالی است یا کمتر از ۵ نویسه دارد.');
+    }
+    if (!o1 || !o2 || !o3 || !o4) {
+      errors.push('هر چهار گزینه پاسخ باید تکمیل شده باشند.');
+    } else if (hasDuplicateInternalOptions(paddedOptions)) {
+      errors.push('دو یا چند گزینه درون این سوال تکراری هستند.');
     }
 
-    const catRaw = getCol(['category', 'دسته'], 0).trim();
-    const category = Object.values(QuestionCategory).includes(catRaw as QuestionCategory)
-      ? (catRaw as QuestionCategory)
-      : QuestionCategory.ScienceTech;
+    const cRes = parseCorrectIndex(getCol(['correctindex', 'correct', 'پاسخ', 'پاسخ صحیح'], 6), true);
+    if (cRes.error) errors.push(cRes.error);
 
-    const diffRaw = getCol(['difficulty', 'سطح'], 10).trim();
+    const catRaw = getCol(['category', 'دسته', 'دسته‌بندی', 'دسته بندی'], 0).trim();
+    const catRes = resolveImportedCategory(catRaw);
+    if (catRes.warning) warnings.push(catRes.warning);
+
+    const diffRaw = getCol(['difficulty', 'سطح', 'سطح سختی'], 10).trim();
     const difficulty = normalizeDifficultyLevel(diffRaw, DifficultyLevel.Level5);
+    if (!diffRaw) {
+      warnings.push('سطح سختی خالی بود؛ سطح ۵ در نظر گرفته شد.');
+    }
 
-    mapped.push({
-      category,
-      questionText: qText,
-      options: [o1, o2, o3, o4],
-      correctIndex,
-      explanation: getCol(['explanation', 'توضیح'], 7).trim() || 'از فایل CSV وارد شده است.',
-      sourceName: getCol(['sourcename', 'source', 'منبع'], 8).trim() || 'فایل CSV کاربر',
-      sourceUrl: sanitizeHttpUrl(getCol(['sourceurl', 'url'], 9)),
-      difficulty,
-      origin: QuestionOrigin.Import,
+    const formulaLatex = getCol(['formulalatex', 'formula', 'فرمول'], 11).trim();
+    const imageUrl = getCol(['imageurl', 'image', 'تصویر', 'شکل', 'لینک تصویر'], 12).trim();
+    const imageCaption = getCol(['imagecaption', 'caption', 'توضیح تصویر', 'کپشن'], 13).trim();
+    const chartJsonRaw = getCol(['chartjson', 'chart', 'نمودار'], 14).trim();
+
+    const chartRes = parseOptionalChartJson(chartJsonRaw);
+    if (chartRes.error) errors.push(chartRes.error);
+
+    const cleanMedia = sanitizeQuestionMedia({
+      formulaLatex: formulaLatex || undefined,
+      imageUrl: imageUrl || undefined,
+      imageCaption: imageCaption || undefined,
+      chart: chartRes.chart,
+    });
+
+    if (imageUrl && !cleanMedia?.imageUrl) {
+      warnings.push('آدرس تصویر نامعتبر بود و نادیده گرفته شد.');
+    }
+
+    drafts.push({
+      rowNumber: i + 1,
+      warnings,
+      errors,
+      input: {
+        category: catRes.category,
+        questionText: qText,
+        options: paddedOptions,
+        correctIndex: cRes.index,
+        explanation: getCol(['explanation', 'توضیح', 'توضیح پاسخ'], 7).trim() || 'از فایل CSV وارد شده است.',
+        sourceName: getCol(['sourcename', 'source', 'منبع', 'نام منبع'], 8).trim() || 'فایل CSV کاربر',
+        sourceUrl: sanitizeHttpUrl(getCol(['sourceurl', 'url', 'آدرس منبع'], 9)),
+        difficulty,
+        media: cleanMedia,
+        origin: QuestionOrigin.Import,
+      },
     });
   }
 
-  if (mapped.length === 0) {
-    throw new Error('هیچ سوال معتبری در فایل CSV یافت نشد.');
+  if (drafts.length === 0) {
+    throw new Error('هیچ ردیف سوالی در فایل CSV یافت نشد.');
   }
 
-  return {isBackupPayload: false, questions: mapped};
+  return {
+    isBackupPayload: false,
+    drafts,
+    questions: drafts.filter((d) => d.errors.length === 0).map((d) => d.input),
+    detectedFormat: 'csv',
+    detectedDelimiter: delimiter,
+  };
+}
+
+/**
+ * Evaluates parsed import drafts against both the existing database AND earlier rows in the same file.
+ */
+export function analyzeImportedDrafts(
+  drafts: ParsedImportedDraft[],
+  existingQuestions: KnowledgeQuestion[]
+): ImportAnalysisResult {
+  const bankIndex = buildDuplicateIndex(existingQuestions);
+  const fileIndex = buildDuplicateIndex<ParsedImportedDraft['input']>([]);
+
+  const rows: ImportPreviewRow[] = [];
+  let ready = 0;
+  let similar = 0;
+  let duplicate = 0;
+  let invalid = 0;
+
+  for (const draft of drafts) {
+    if (draft.errors.length > 0) {
+      invalid += 1;
+      rows.push({
+        rowNumber: draft.rowNumber,
+        input: draft.input,
+        status: 'INVALID',
+        selected: false,
+        warnings: draft.warnings,
+        errors: draft.errors,
+        reason: draft.errors[0],
+      });
+      continue;
+    }
+
+    const bankMatch = findDuplicateInIndex(draft.input, bankIndex);
+    const fileMatch =
+      bankMatch.kind === 'exact' ? null : findDuplicateInIndex(draft.input, fileIndex);
+
+    const bestIsFile =
+      fileMatch &&
+      fileMatch.kind !== 'none' &&
+      (bankMatch.kind === 'none' ||
+        (fileMatch.kind === 'exact' && bankMatch.kind !== 'exact') ||
+        fileMatch.score > bankMatch.score);
+
+    const activeMatch = bestIsFile ? fileMatch : bankMatch;
+    const matchSource: 'bank' | 'file' | undefined =
+      activeMatch && activeMatch.kind !== 'none' ? (bestIsFile ? 'file' : 'bank') : undefined;
+
+    if (activeMatch && activeMatch.kind === 'exact') {
+      duplicate += 1;
+      rows.push({
+        rowNumber: draft.rowNumber,
+        input: draft.input,
+        status: 'DUPLICATE',
+        selected: false,
+        warnings: draft.warnings,
+        errors: [],
+        duplicateSource: matchSource,
+        matchedQuestionText: activeMatch.matchedItem?.questionText,
+        similarityScore: activeMatch.score,
+        reason:
+          matchSource === 'file'
+            ? 'تکراری با یکی از ردیف‌های قبلی همین فایل'
+            : activeMatch.reason || 'تکراری دقیق با سوال موجود در بانک',
+      });
+      continue;
+    }
+
+    addToDuplicateIndex(fileIndex, draft.input);
+
+    if (activeMatch && activeMatch.kind === 'similar') {
+      similar += 1;
+      rows.push({
+        rowNumber: draft.rowNumber,
+        input: draft.input,
+        status: 'SIMILAR',
+        selected: false, // Safer default: user explicitly opts in after reviewing
+        warnings: draft.warnings,
+        errors: [],
+        duplicateSource: matchSource,
+        matchedQuestionText: activeMatch.matchedItem?.questionText,
+        similarityScore: activeMatch.score,
+        reason:
+          matchSource === 'file'
+            ? `مشابه با ردیف قبلی همین فایل (${formatPersianNumber(Math.round(activeMatch.score * 100))}٪)`
+            : `${activeMatch.reason} (${formatPersianNumber(Math.round(activeMatch.score * 100))}٪)`,
+      });
+      continue;
+    }
+
+    ready += 1;
+    rows.push({
+      rowNumber: draft.rowNumber,
+      input: draft.input,
+      status: 'READY',
+      selected: true,
+      warnings: draft.warnings,
+      errors: [],
+    });
+  }
+
+  return {
+    rows,
+    counts: {
+      total: drafts.length,
+      ready,
+      similar,
+      duplicate,
+      invalid,
+    },
+  };
 }

@@ -13,6 +13,13 @@ import {
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {
+  addToDuplicateIndex,
+  buildDuplicateIndex,
+  findDuplicateInIndex,
+  hasDuplicateInternalOptions,
+  normalizeQuestionHash as sharedNormalizeQuestionHash,
+} from '../utils/deduplication';
+import {
   calculateDifficultyAnswerPoints,
   getDifficultyMeta,
   isLegacyDifficultyValue,
@@ -71,11 +78,7 @@ export const DEFAULT_META: UserKnowledgeMeta = {
 };
 
 export function normalizeQuestionHash(questionText: string): string {
-  return questionText
-    .trim()
-    .replace(/[\u200c\u200f\s]+/g, ' ')
-    .replace(/[؟?!.,،؛:«»"']/g, '')
-    .toLowerCase();
+  return sharedNormalizeQuestionHash(questionText);
 }
 
 const SEED_DIFFICULTY_BY_HASH = new Map<string, DifficultyLevel>(
@@ -158,7 +161,10 @@ function upgradeQuestionShape(raw: KnowledgeQuestion, deviceId: string): {
     changed = true;
   }
 
-  const hash = raw.hash || normalizeQuestionHash(raw.questionText);
+  const hash = normalizeQuestionHash(raw.questionText);
+  if (raw.hash !== hash) {
+    changed = true;
+  }
   let normalizedDifficulty = normalizeDifficultyLevel(raw.difficulty);
   if (raw.origin === QuestionOrigin.Seed && isLegacyDifficultyValue(raw.difficulty)) {
     normalizedDifficulty = SEED_DIFFICULTY_BY_HASH.get(hash) ?? normalizedDifficulty;
@@ -483,10 +489,15 @@ function shuffleOptionsWithIndex(
   return shuffleOptionsWithCorrectIndex(options, correctIndex);
 }
 
-export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Promise<{
+export async function addQuestionsDeduplicated(
+  inputs: NewQuestionInput[],
+  options?: {skipSimilar?: boolean}
+): Promise<{
   added: KnowledgeQuestion[];
   skippedDuplicates: number;
+  skippedSimilar: number;
 }> {
+  const skipSimilar = options?.skipSimilar ?? true;
   const db = await openDatabase();
   const deviceId = getOrCreatePersistentDeviceId();
   const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
@@ -494,12 +505,19 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
   const existing = (await reqToPromise(store.getAll())) as KnowledgeQuestion[];
 
   const byHash = new Map<string, KnowledgeQuestion>();
+  const activeExisting: KnowledgeQuestion[] = [];
   for (const item of existing) {
-    byHash.set(item.hash, item);
+    const upgradedHash = normalizeQuestionHash(item.questionText);
+    byHash.set(upgradedHash, item);
+    if (!item.deletedAt) {
+      activeExisting.push({...item, hash: upgradedHash});
+    }
   }
+  const dupIndex = buildDuplicateIndex(activeExisting);
 
   const added: KnowledgeQuestion[] = [];
   let skippedDuplicates = 0;
+  let skippedSimilar = 0;
   const now = new Date().toISOString();
 
   for (const input of inputs) {
@@ -507,11 +525,15 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
     if (!cleanText || !Array.isArray(input.options) || input.options.length !== 4) {
       continue;
     }
-    const hash = normalizeQuestionHash(cleanText);
-    const existingItem = byHash.get(hash);
 
-    if (existingItem && !existingItem.deletedAt) {
-      skippedDuplicates += 1;
+    const cleanOptions: [string, string, string, string] = [
+      String(input.options[0]).trim(),
+      String(input.options[1]).trim(),
+      String(input.options[2]).trim(),
+      String(input.options[3]).trim(),
+    ];
+
+    if (cleanOptions.some((o) => !o) || hasDuplicateInternalOptions(cleanOptions)) {
       continue;
     }
 
@@ -520,12 +542,27 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
         ? input.correctIndex
         : 0;
 
-    const cleanOptions: [string, string, string, string] = [
-      String(input.options[0]).trim(),
-      String(input.options[1]).trim(),
-      String(input.options[2]).trim(),
-      String(input.options[3]).trim(),
-    ];
+    const hash = normalizeQuestionHash(cleanText);
+    const existingItem = byHash.get(hash);
+
+    if (existingItem && !existingItem.deletedAt) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const match = findDuplicateInIndex(
+      {questionText: cleanText, options: cleanOptions, correctIndex: safeCorrectIndex},
+      dupIndex
+    );
+
+    if (match.kind === 'exact') {
+      skippedDuplicates += 1;
+      continue;
+    }
+    if (match.kind === 'similar' && skipSimilar) {
+      skippedSimilar += 1;
+      continue;
+    }
 
     const origin = input.origin ?? QuestionOrigin.Manual;
     const finalPlacement =
@@ -560,12 +597,13 @@ export async function addQuestionsDeduplicated(inputs: NewQuestionInput[]): Prom
     };
 
     byHash.set(hash, record);
+    addToDuplicateIndex(dupIndex, record);
     store.put(record);
     added.push(record);
   }
 
   await txDone(tx);
-  return {added, skippedDuplicates};
+  return {added, skippedDuplicates, skippedSimilar};
 }
 
 export async function correctQuestionRecord(
@@ -637,6 +675,18 @@ export async function correctQuestionRecord(
     };
   }
 
+  const nextHash = normalizeQuestionHash(updated.questionText);
+  const allRecords = (await reqToPromise(qStore.getAll())) as KnowledgeQuestion[];
+  const conflicting = allRecords.find(
+    (item) =>
+      !item.deletedAt &&
+      item.id !== updated.id &&
+      normalizeQuestionHash(item.questionText) === nextHash
+  );
+  if (conflicting) {
+    throw new Error('متن جدید این سوال با یک سوال فعال دیگر در بانک کاملاً تکراری است.');
+  }
+
   const now = new Date().toISOString();
   const clean: KnowledgeQuestion = {
     ...updated,
@@ -652,7 +702,7 @@ export async function correctQuestionRecord(
     sourceName: updated.sourceName.trim(),
     sourceUrl: sanitizeHttpUrl(updated.sourceUrl),
     media: sanitizeQuestionMedia(updated.media),
-    hash: normalizeQuestionHash(updated.questionText),
+    hash: nextHash,
     answerHistory: nextHistory,
     updatedAt: now,
     revision: (existing?.revision ?? updated.revision ?? 1) + 1,
@@ -664,6 +714,109 @@ export async function correctQuestionRecord(
   mStore.put(nextMeta);
   await txDone(tx);
   return {question: clean, meta: nextMeta};
+}
+
+export async function mergeDuplicateQuestionRecords(
+  keepId: string,
+  duplicateIds: string[]
+): Promise<{kept: KnowledgeQuestion; removedCount: number}> {
+  const uniqueDupIds = Array.from(new Set(duplicateIds.filter((id) => id && id !== keepId)));
+  if (uniqueDupIds.length === 0) {
+    throw new Error('حداقل یک سوال تکراری برای ادغام باید مشخص شود.');
+  }
+
+  const db = await openDatabase();
+  const deviceId = getOrCreatePersistentDeviceId();
+  const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_QUESTIONS);
+
+  const keep = (await reqToPromise(store.get(keepId))) as KnowledgeQuestion | undefined;
+  if (!keep || keep.deletedAt) {
+    throw new Error('سوال مبنا در دیتابیس یافت نشد.');
+  }
+
+  const historyMap = new Map<string, AnswerRecord>();
+  for (const h of keep.answerHistory || []) historyMap.set(h.id, h);
+
+  let totalShown = keep.shownCount || 0;
+  let latestShownMs = keep.lastShownAt ? Date.parse(keep.lastShownAt) || 0 : 0;
+  let latestShownIso = keep.lastShownAt ?? null;
+  let bestExplanation = keep.explanation || '';
+  let bestSourceName = keep.sourceName || '';
+  let bestSourceUrl = sanitizeHttpUrl(keep.sourceUrl);
+  let bestMedia = sanitizeQuestionMedia(keep.media);
+  let bestCuratedBy = keep.curatedBy;
+  let maxRevision = keep.revision || 1;
+  let removedCount = 0;
+  const now = new Date().toISOString();
+
+  for (const dupId of uniqueDupIds) {
+    const dup = (await reqToPromise(store.get(dupId))) as KnowledgeQuestion | undefined;
+    if (!dup || dup.deletedAt) continue;
+
+    totalShown += dup.shownCount || 0;
+    const dupShownMs = dup.lastShownAt ? Date.parse(dup.lastShownAt) || 0 : 0;
+    if (dupShownMs > latestShownMs) {
+      latestShownMs = dupShownMs;
+      latestShownIso = dup.lastShownAt;
+    }
+
+    for (const h of dup.answerHistory || []) {
+      historyMap.set(h.id, h);
+    }
+
+    if ((dup.explanation || '').trim().length > bestExplanation.trim().length) {
+      bestExplanation = dup.explanation.trim();
+    }
+    if (!bestSourceName && dup.sourceName) {
+      bestSourceName = dup.sourceName;
+    }
+    if (!bestSourceUrl && dup.sourceUrl) {
+      bestSourceUrl = sanitizeHttpUrl(dup.sourceUrl);
+    }
+    if (!bestMedia && dup.media) {
+      bestMedia = sanitizeQuestionMedia(dup.media);
+    }
+    if (!bestCuratedBy && dup.curatedBy) {
+      bestCuratedBy = dup.curatedBy;
+    }
+    maxRevision = Math.max(maxRevision, dup.revision || 1);
+
+    // Soft-delete redundant duplicate so LAN sync propagates removal cleanly
+    store.put({
+      ...dup,
+      deletedAt: now,
+      updatedAt: now,
+      revision: (dup.revision || 1) + 1,
+      originDeviceId: dup.originDeviceId || deviceId,
+    });
+    removedCount += 1;
+  }
+
+  const mergedHistory = Array.from(historyMap.values()).sort((a, b) =>
+    b.answeredAt.localeCompare(a.answeredAt)
+  );
+
+  const kept: KnowledgeQuestion = {
+    ...keep,
+    hash: normalizeQuestionHash(keep.questionText),
+    shownCount: totalShown,
+    lastShownAt: latestShownIso,
+    answerHistory: mergedHistory,
+    explanation: bestExplanation || keep.explanation,
+    sourceName: bestSourceName || keep.sourceName,
+    sourceUrl: bestSourceUrl,
+    media: bestMedia,
+    curatedBy: bestCuratedBy,
+    updatedAt: now,
+    revision: maxRevision + 1,
+    originDeviceId: keep.originDeviceId || deviceId,
+    deletedAt: null,
+  };
+
+  store.put(kept);
+  await txDone(tx);
+  return {kept, removedCount};
 }
 
 export async function deleteQuestionRecord(questionId: string): Promise<void> {
@@ -936,6 +1089,7 @@ export const indexedDbRepository: IKnowledgeRepository = {
   recordAnswer: recordQuestionAnswer,
   addQuestions: addQuestionsDeduplicated,
   correctQuestion: correctQuestionRecord,
+  mergeDuplicateQuestions: mergeDuplicateQuestionRecords,
   softDeleteQuestion: deleteQuestionRecord,
   exportBackup: exportFullBackup,
   restoreBackup: restoreFromBackup,

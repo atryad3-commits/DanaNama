@@ -264,7 +264,7 @@ export default function App() {
 
       return {
         added: stored.added,
-        skippedDuplicates: stored.skippedDuplicates,
+        skippedDuplicates: stored.skippedDuplicates + (stored.skippedSimilar ?? 0),
         groundingSources: data.groundingSources ?? [],
         usedMethods: Array.isArray(data.usedMethods) ? (data.usedMethods as string[]) : [],
         quotaHit: Boolean(data.quotaHit),
@@ -466,11 +466,25 @@ export default function App() {
     }
   };
 
-  const handleAddManualQuestions = async (inputs: NewQuestionInput[]) => {
-    const res = await indexedDbRepository.addQuestions(inputs);
+  const handleAddManualQuestions = async (
+    inputs: NewQuestionInput[],
+    options?: {skipSimilar?: boolean}
+  ) => {
+    const res = await indexedDbRepository.addQuestions(inputs, options);
     const refreshed = await indexedDbRepository.getActiveQuestions();
     setQuestions(refreshed);
     scheduleAutoNetworkSync(meta.autoNetworkSync);
+    return res;
+  };
+
+  const handleMergeDuplicates = async (keepId: string, duplicateIds: string[]) => {
+    const res = await indexedDbRepository.mergeDuplicateQuestions(keepId, duplicateIds);
+    const refreshed = await indexedDbRepository.getActiveQuestions();
+    setQuestions(refreshed);
+    scheduleAutoNetworkSync(meta.autoNetworkSync);
+    if (currentQuestionId && duplicateIds.includes(currentQuestionId)) {
+      setCurrentQuestionId(res.kept.id);
+    }
     return res;
   };
 
@@ -686,6 +700,7 @@ export default function App() {
             onPracticeSingleQuestion={handlePracticeSingleQuestion}
             onCorrectQuestion={handleCorrectQuestion}
             onDeleteQuestion={handleDeleteQuestion}
+            onMergeDuplicates={handleMergeDuplicates}
           />
         )}
 
@@ -697,6 +712,7 @@ export default function App() {
             onCurateFromWeb={runWebCuration}
             onAddManualQuestions={handleAddManualQuestions}
             onToggleAutoCurate={handleToggleAutoCurate}
+            onNavigateBackup={() => setActiveView('backup')}
           />
         )}
 

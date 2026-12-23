@@ -1,12 +1,17 @@
 import React, {useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Check,
   CheckCircle2,
+  CopyCheck,
   ExternalLink,
   Eye,
+  GitMerge,
+  Loader2,
   Pencil,
   Play,
+  ScanSearch,
   Search,
   Shuffle,
   Trash2,
@@ -21,6 +26,7 @@ import {
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {computeKnowledgeAnalytics} from '../utils/analytics';
+import {DuplicateGroup, scanDuplicateGroups} from '../utils/deduplication';
 import {
   DIFFICULTY_LEVELS,
   getDifficultyMeta,
@@ -42,6 +48,10 @@ interface CatalogViewProps {
   onPracticeSingleQuestion: (question: KnowledgeQuestion) => void;
   onCorrectQuestion: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
   onDeleteQuestion: (questionId: string) => Promise<void>;
+  onMergeDuplicates: (
+    keepId: string,
+    duplicateIds: string[]
+  ) => Promise<{kept: KnowledgeQuestion; removedCount: number}>;
 }
 
 const ORIGIN_LABEL: Record<QuestionOrigin, string> = {
@@ -58,6 +68,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onPracticeSingleQuestion,
   onCorrectQuestion,
   onDeleteQuestion,
+  onMergeDuplicates,
 }) => {
   const [groupMode, setGroupMode] = useState<'category' | 'difficulty'>('category');
   const [selectedQuizCategories, setSelectedQuizCategories] = useState<QuestionCategory[]>([]);
@@ -67,6 +78,112 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [inspectingQuestion, setInspectingQuestion] = useState<KnowledgeQuestion | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<KnowledgeQuestion | null>(null);
+
+  // Duplicate scanner & cleanup state
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [scanGroups, setScanGroups] = useState<DuplicateGroup<KnowledgeQuestion>[] | null>(null);
+  const [keepChoices, setKeepChoices] = useState<Record<string, string>>({});
+  const [isMerging, setIsMerging] = useState(false);
+  const [scanNotice, setScanNotice] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+
+  const runDuplicateScan = (sourceQuestions: KnowledgeQuestion[] = questions) => {
+    const groups = scanDuplicateGroups(sourceQuestions);
+    const nextKeep: Record<string, string> = {};
+    for (const g of groups) {
+      nextKeep[g.id] = g.recommendedKeepId;
+    }
+    setScanGroups(groups);
+    setKeepChoices(nextKeep);
+    setIsScannerOpen(true);
+  };
+
+  const handleMergeGroup = async (group: DuplicateGroup<KnowledgeQuestion>) => {
+    const keepId = keepChoices[group.id] || group.recommendedKeepId;
+    const duplicateIds = group.items.map((item) => item.id).filter((id) => id !== keepId);
+    if (duplicateIds.length === 0) return;
+
+    setIsMerging(true);
+    setScanNotice(null);
+    try {
+      const res = await onMergeDuplicates(keepId, duplicateIds);
+      setScanGroups((prev) => (prev ? prev.filter((g) => g.id !== group.id) : null));
+      setScanNotice({
+        type: 'ok',
+        text: `ادغام انجام شد؛ ${formatPersianNumber(res.removedCount)} نسخه اضافی حذف و تمام سوابق پاسخ و نمایش در سوال منتخب حفظ شد.`,
+      });
+    } catch (err) {
+      setScanNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'خطا در ادغام سوالات تکراری.',
+      });
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
+  const handleDeleteGroupExtras = async (group: DuplicateGroup<KnowledgeQuestion>) => {
+    const keepId = keepChoices[group.id] || group.recommendedKeepId;
+    const duplicateIds = group.items.map((item) => item.id).filter((id) => id !== keepId);
+    if (duplicateIds.length === 0) return;
+
+    setIsMerging(true);
+    setScanNotice(null);
+    try {
+      for (const dupId of duplicateIds) {
+        await onDeleteQuestion(dupId);
+      }
+      setScanGroups((prev) => (prev ? prev.filter((g) => g.id !== group.id) : null));
+      setScanNotice({
+        type: 'ok',
+        text: `${formatPersianNumber(duplicateIds.length)} نسخه اضافی بدون ادغام سوابق حذف شد.`,
+      });
+    } catch (err) {
+      setScanNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'خطا در حذف نسخه‌های اضافی.',
+      });
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
+  const handleMergeAllExact = async () => {
+    if (!scanGroups) return;
+    const exactGroups = scanGroups.filter((g) => g.kind === 'exact');
+    if (exactGroups.length === 0) return;
+
+    setIsMerging(true);
+    setScanNotice(null);
+    let totalRemoved = 0;
+    const doneIds = new Set<string>();
+    try {
+      for (const group of exactGroups) {
+        const keepId = keepChoices[group.id] || group.recommendedKeepId;
+        const duplicateIds = group.items.map((item) => item.id).filter((id) => id !== keepId);
+        if (duplicateIds.length === 0) continue;
+        const res = await onMergeDuplicates(keepId, duplicateIds);
+        totalRemoved += res.removedCount;
+        doneIds.add(group.id);
+      }
+      setScanGroups((prev) => (prev ? prev.filter((g) => !doneIds.has(g.id)) : null));
+      setScanNotice({
+        type: 'ok',
+        text: `همه تکراری‌های دقیق ادغام شدند؛ مجموعاً ${formatPersianNumber(totalRemoved)} نسخه تکراری پاک‌سازی و سوابق آن‌ها ادغام شد.`,
+      });
+    } catch (err) {
+      setScanNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'خطا در ادغام خودکار تکراری‌های دقیق.',
+      });
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
+  const exactGroupCount = useMemo(
+    () => (scanGroups ? scanGroups.filter((g) => g.kind === 'exact').length : 0),
+    [scanGroups]
+  );
 
   const toggleQuizCategory = (cat: QuestionCategory) => {
     setSelectedQuizCategories((prev) =>
@@ -178,6 +295,18 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setScanNotice(null);
+                runDuplicateScan();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ScanSearch className="w-3.5 h-3.5 text-[var(--accent-ink)]" aria-hidden="true" />
+              <span>بررسی و پاک‌سازی تکراری‌ها</span>
+            </button>
 
             <button
               type="button"
@@ -323,6 +452,208 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Duplicate Scanner & Merge Panel */}
+      {isScannerOpen && scanGroups !== null && (
+        <section
+          aria-label="بررسی و پاک‌سازی سوالات تکراری"
+          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--card-shadow)] space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <ScanSearch className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
+                <span>بررسی و پاک‌سازی سوالات تکراری بانک</span>
+              </h2>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                شناسایی هوشمند موارد تکراری دقیق و بازنویسی‌های بسیار مشابه؛ در حالت ادغام، مجموع نمایش‌ها و تمامی سوابق پاسخ حفظ می‌شوند.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {exactGroupCount > 0 && (
+                <button
+                  type="button"
+                  disabled={isMerging}
+                  onClick={() => void handleMergeAllExact()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {isMerging ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <GitMerge className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    ادغام خودکار همه تکراری‌های دقیق ({formatPersianNumber(exactGroupCount)})
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isMerging}
+                onClick={() => runDuplicateScan()}
+                className="px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                اسکن مجدد
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsScannerOpen(false)}
+                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                aria-label="بستن پنل بررسی تکراری‌ها"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {scanNotice && (
+            <div
+              className={`rounded-lg border px-4 py-3 text-xs ${
+                scanNotice.type === 'ok'
+                  ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                  : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+              }`}
+            >
+              {scanNotice.text}
+            </div>
+          )}
+
+          {scanGroups.length === 0 ? (
+            <div className="flex items-center gap-2.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-4 py-5 text-sm font-medium text-[var(--success-text)]">
+              <CopyCheck className="w-5 h-5 text-[var(--success-ink)] shrink-0" aria-hidden="true" />
+              <span>هیچ سوال تکراری یا بسیار مشابهی در بانک یافت نشد.</span>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {scanGroups.map((group) => {
+                const selectedKeepId = keepChoices[group.id] || group.recommendedKeepId;
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-input)] p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold ${
+                            group.kind === 'exact'
+                              ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                              : 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)]'
+                          }`}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {group.kind === 'exact' ? 'تکراری دقیق' : 'شباهت بالا'} (
+                            {formatPersianNumber(Math.round(group.maxScore * 100))}٪)
+                          </span>
+                        </span>
+                        <span className="text-[var(--text-secondary)]">{group.reason}</span>
+                      </div>
+
+                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {formatPersianNumber(group.items.length)} نسخه مرتبط
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {group.items.map((item) => {
+                        const isKept = selectedKeepId === item.id;
+                        const mediaTags = [
+                          item.media?.formulaLatex ? 'فرمول' : '',
+                          item.media?.imageUrl ? 'شکل' : '',
+                          item.media?.chart ? 'نمودار' : '',
+                        ].filter(Boolean);
+
+                        return (
+                          <label
+                            key={item.id}
+                            data-difficulty-level={getDifficultyMeta(item.difficulty).level}
+                            className={`diff-card-accent flex items-start gap-3 rounded-lg border p-3.5 cursor-pointer transition-colors ${
+                              isKept
+                                ? 'border-[var(--accent)] bg-[var(--bg-surface)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-surface)]'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`dup-keep-${group.id}`}
+                              checked={isKept}
+                              onChange={() =>
+                                setKeepChoices((prev) => ({...prev, [group.id]: item.id}))
+                              }
+                              className="mt-1 h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                                <span className="font-semibold text-[var(--accent-ink)]">
+                                  {item.category}
+                                </span>
+                                <DifficultyBadge
+                                  difficulty={item.difficulty}
+                                  showPoints={false}
+                                  showTierTitle={false}
+                                  compact={true}
+                                />
+                                {item.id === group.recommendedKeepId && (
+                                  <span className="font-semibold text-[var(--success-ink)]">
+                                    پیشنهادی برای حفظ
+                                  </span>
+                                )}
+                                <span className="tabular-nums text-[var(--text-muted)]">
+                                  نمایش: {formatPersianNumber(item.shownCount)} · پاسخ:{' '}
+                                  {formatPersianNumber(item.answerHistory.length)}
+                                </span>
+                                {mediaTags.length > 0 && (
+                                  <span className="text-[var(--accent-ink)] font-medium">
+                                    {mediaTags.join(' / ')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-medium text-[var(--text-primary)] leading-relaxed">
+                                {item.questionText}
+                              </p>
+                              <p className="text-xs text-[var(--success-ink)]">
+                                پاسخ صحیح: {item.options[item.correctIndex] ?? '—'}
+                              </p>
+                              {item.explanation && (
+                                <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">
+                                  توضیح: {item.explanation} · منبع: {item.sourceName}
+                                </p>
+                              )}
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--border-hairline)]">
+                      <button
+                        type="button"
+                        disabled={isMerging}
+                        onClick={() => void handleDeleteGroupExtras(group)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--danger-border)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-soft)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>حذف اضافی‌ها بدون ادغام</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isMerging}
+                        onClick={() => void handleMergeGroup(group)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent)] text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <GitMerge className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>ادغام در سوال انتخابی (حفظ سوابق)</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Real Learning Activity & Difficulty Distribution Analytics */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -824,6 +1155,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       {editingQuestion && (
         <QuestionEditorModal
           question={editingQuestion}
+          existingQuestions={questions}
           onClose={() => setEditingQuestion(null)}
           onSave={onCorrectQuestion}
         />
