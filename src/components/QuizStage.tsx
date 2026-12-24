@@ -1007,7 +1007,16 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                       }`}
                     >
                       {selectedOriginalIndex === currentQuestion.correctIndex
-                        ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز · ${getDifficultyMeta(currentQuestion.difficulty).shortLabel})`
+                        ? (() => {
+                            const diffMeta = getDifficultyMeta(currentQuestion.difficulty);
+                            const bonus = Math.max(
+                              0,
+                              latestResult.pointsEarned - diffMeta.basePoints
+                            );
+                            return bonus > 0
+                              ? `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز: ${formatPersianNumber(diffMeta.basePoints)} پایه + ${formatPersianNumber(bonus)} پاداش زنجیره · ${diffMeta.shortLabel})`
+                              : `آفرین! پاسخ درست بود (+${formatPersianNumber(latestResult.pointsEarned)} امتیاز · ${diffMeta.shortLabel})`;
+                          })()
                         : 'پاسخ نادرست بود — گزینه صحیح مشخص شده است'}
                     </span>
                   </div>

@@ -29,6 +29,7 @@ import {
   listProfiles,
   pruneOrphanedProfileHistory,
   recordProfileAnswer,
+  resetProfileStreak,
   saveExamSession,
   selectNextQuestion,
   syncProfileHistoryOnQuestionCorrection,
@@ -645,7 +646,8 @@ export default function App() {
 
   const handleSelectAnswer = async (
     questionId: string,
-    optionIndex: number
+    optionIndex: number,
+    options?: {negativeMarking?: boolean}
   ): Promise<AnswerRecord> => {
     const res = await indexedDbRepository.recordAnswer(questionId, optionIndex);
     setQuestions((prev) => prev.map((q) => (q.id === res.question.id ? res.question : q)));
@@ -657,7 +659,8 @@ export default function App() {
         activeProfile.id,
         res.question,
         optionIndex,
-        res.answerRecord.answeredAt
+        res.answerRecord.answeredAt,
+        options
       );
       setActiveProfile(profRes.profile);
       setProfiles((prev) =>
@@ -672,6 +675,18 @@ export default function App() {
     }
 
     return res.answerRecord;
+  };
+
+  const handleResetStreak = async (): Promise<void> => {
+    const currentId = activeProfileRef.current?.id;
+    if (!currentId) return;
+    const updated = await resetProfileStreak(currentId);
+    setMeta((prev) => (prev.currentStreak === 0 ? prev : {...prev, currentStreak: 0}));
+    if (updated) {
+      activeProfileRef.current = updated;
+      setActiveProfile(updated);
+      setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    }
   };
 
   const handleCorrectQuestion = async (
@@ -1124,6 +1139,7 @@ export default function App() {
             profileHistory={profileHistory}
             examSessions={examSessions}
             onRecordAnswer={handleSelectAnswer}
+            onResetStreak={handleResetStreak}
             onSaveExamSession={handleSaveExamSession}
             onDeleteExamSession={handleDeleteExamSession}
             onPracticeQuestion={handlePracticeSingleQuestion}

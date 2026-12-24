@@ -39,7 +39,11 @@ import {
   ProfileAnswerHistoryEntry,
   QuestionCategory,
 } from '../types/knowledge';
-import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
+import {
+  calculateNegativeMarkingPenalty,
+  DIFFICULTY_LEVELS,
+  getDifficultyMeta,
+} from '../utils/difficulty';
 import {
   buildDefaultExamConfig,
   buildExamQuestionPool,
@@ -64,7 +68,12 @@ interface ExamsHubViewProps {
   activeProfile: LocalUserProfile;
   profileHistory: ProfileAnswerHistoryEntry[];
   examSessions: ExamSessionRecord[];
-  onRecordAnswer: (questionId: string, optionIndex: number) => Promise<AnswerRecord>;
+  onRecordAnswer: (
+    questionId: string,
+    optionIndex: number,
+    options?: {negativeMarking?: boolean}
+  ) => Promise<AnswerRecord>;
+  onResetStreak?: () => Promise<void>;
   onSaveExamSession: (session: ExamSessionRecord) => Promise<ExamSessionRecord>;
   onDeleteExamSession: (sessionId: string) => Promise<void>;
   onPracticeQuestion: (question: KnowledgeQuestion) => void;
@@ -112,6 +121,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
   profileHistory,
   examSessions,
   onRecordAnswer,
+  onResetStreak,
   onSaveExamSession,
   onDeleteExamSession,
   onPracticeQuestion,
@@ -137,7 +147,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
   const [timeSpentByIdx, setTimeSpentByIdx] = useState<Record<number, number>>({});
   const [livesLeft, setLivesLeft] = useState(3);
   const [targetDifficultyLevel, setTargetDifficultyLevel] = useState(5);
-  const [peakDifficultyLevel, setPeakDifficultyLevel] = useState(1);
+  const [peakDifficultyLevel, setPeakDifficultyLevel] = useState(0);
 
   const [totalRemainingSec, setTotalRemainingSec] = useState(600);
   const [questionRemainingSec, setQuestionRemainingSec] = useState(25);
@@ -270,7 +280,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
       setTimeSpentByIdx({});
       setLivesLeft(normalizedCfg.lives);
       setTargetDifficultyLevel(startLevel);
-      setPeakDifficultyLevel(startLevel);
+      setPeakDifficultyLevel(0);
       setTotalRemainingSec(Math.max(30, normalizedCfg.totalDurationSec));
       setQuestionRemainingSec(Math.max(5, normalizedCfg.perQuestionSec));
       setElapsedSec(0);
@@ -318,7 +328,9 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
           const item = preparedPool[i];
           const originalIdx = item.optionOrder[chosenDisplay] ?? chosenDisplay;
           try {
-            const rec = await onRecordAnswer(item.question.id, originalIdx);
+            const rec = await onRecordAnswer(item.question.id, originalIdx, {
+              negativeMarking: runConfig.negativeMarking,
+            });
             computedPoints[i] = rec.pointsEarned;
             recordedInstantRef.current.add(i);
           } catch {
@@ -327,16 +339,23 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
         }
       }
 
+      const effectivePool =
+        runConfig.mode === 'survival' && reason === 'out-of-lives'
+          ? preparedPool.slice(0, Math.min(preparedPool.length, currentIdx + 1))
+          : preparedPool;
       const targetTotal =
         runConfig.mode === 'survival' && reason === 'out-of-lives'
-          ? preparedPool.length
+          ? Math.max(1, effectivePool.length)
           : runConfig.questionCount;
 
-      const items: ExamItemResult[] = preparedPool.map((p, idx) => {
+      const items: ExamItemResult[] = effectivePool.map((p, idx) => {
         const chosenDisplay = finalAnswers[idx] ?? null;
         const isCorrect = chosenDisplay !== null && chosenDisplay === p.displayCorrectIndex;
-        const fallbackPts =
-          isCorrect ? getDifficultyMeta(p.question.difficulty).basePoints : 0;
+        const fallbackPts = isCorrect
+          ? getDifficultyMeta(p.question.difficulty).basePoints
+          : runConfig.negativeMarking && chosenDisplay !== null
+            ? -calculateNegativeMarkingPenalty(p.question.difficulty)
+            : 0;
         const pointsEarned =
           chosenDisplay === null
             ? 0
@@ -392,10 +411,14 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
         rawAccuracyPercent: score.rawAccuracyPercent,
         netPercent: score.netPercent,
         totalPointsEarned: score.totalPointsEarned,
+        rawPointsEarned: score.rawPointsEarned,
+        negativePenaltyPoints: score.negativePenaltyPoints,
         elapsedSec: finalElapsed,
         livesRemaining: runConfig.mode === 'survival' ? finalLives : undefined,
         peakDifficultyLevel:
-          runConfig.mode === 'adaptive-ladder' ? peakDifficultyLevel : undefined,
+          runConfig.mode === 'adaptive-ladder' && peakDifficultyLevel > 0
+            ? peakDifficultyLevel
+            : undefined,
         items,
       };
 
@@ -415,6 +438,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
       activeProfile.id,
       answersByIdx,
       clearAutoAdvance,
+      currentIdx,
       elapsedSec,
       flaggedIndices,
       instantPointsByIdx,
@@ -467,9 +491,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
           return;
         }
         const preparedNext = prepareExamQuestion(nextQ, runConfig.shuffleOptions);
-        const nextLvl = getDifficultyMeta(nextQ.difficulty).level;
         setPreparedPool((prev) => [...prev, preparedNext]);
-        setPeakDifficultyLevel((prev) => Math.max(prev, nextLvl));
         setCurrentIdx(nextIndex);
         setQuestionRemainingSec(Math.max(5, runConfig.perQuestionSec));
         return;
@@ -494,6 +516,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
     const nextTimedOut = {...timedOutIndices, [currentIdx]: true};
     setTimedOutIndices(nextTimedOut);
     setLockedIndices((prev) => ({...prev, [currentIdx]: true}));
+    void onResetStreak?.();
 
     if (runConfig.mode === 'survival') {
       const nextLives = Math.max(0, livesLeft - 1);
@@ -528,6 +551,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
     finalizeExam,
     livesLeft,
     lockedIndices,
+    onResetStreak,
     preparedPool,
     runConfig,
     targetDifficultyLevel,
@@ -605,12 +629,16 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
       if (!recordedInstantRef.current.has(currentIdx)) {
         recordedInstantRef.current.add(currentIdx);
         try {
-          const rec = await onRecordAnswer(item.question.id, originalIdx);
+          const rec = await onRecordAnswer(item.question.id, originalIdx, {
+            negativeMarking: runConfig.negativeMarking,
+          });
           setInstantPointsByIdx((prev) => ({...prev, [currentIdx]: rec.pointsEarned}));
         } catch {
           const fallback = isCorrect
             ? getDifficultyMeta(item.question.difficulty).basePoints
-            : 0;
+            : runConfig.negativeMarking
+              ? -calculateNegativeMarkingPenalty(item.question.difficulty)
+              : 0;
           setInstantPointsByIdx((prev) => ({...prev, [currentIdx]: fallback}));
         }
       }
@@ -818,7 +846,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
               {activeSummary.configSnapshot.negativeMarking ? 'درصد خالص' : 'دقت پاسخ‌دهی'}
             </span>
             <strong
-              className={`mt-1.5 block text-2xl font-bold tabular-nums ${
+              dir="ltr"
+              className={`mt-1.5 inline-block text-2xl font-bold tabular-nums ${
                 headlinePercent >= 70
                   ? 'text-[var(--success-ink)]'
                   : headlinePercent >= 40
@@ -826,11 +855,11 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                     : 'text-[var(--danger-ink)]'
               }`}
             >
-              {formatPersianNumber(headlinePercent)}٪
+              {formatPersianNumber(headlinePercent)}%
             </strong>
             {activeSummary.configSnapshot.negativeMarking && (
               <span className="mt-1 block text-[11px] text-[var(--text-muted)] tabular-nums">
-                بدون نمره منفی: {formatPersianNumber(activeSummary.rawAccuracyPercent)}٪
+                بدون نمره منفی: <span dir="ltr">{formatPersianNumber(activeSummary.rawAccuracyPercent)}%</span>
               </span>
             )}
           </div>
@@ -871,16 +900,36 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
 
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-[var(--card-shadow)]">
             <span className="text-xs text-[var(--text-muted)] block">
-              {activeSummary.peakDifficultyLevel ? 'اوج سطح / امتیاز' : 'امتیاز ثبت‌شده'}
+              {activeSummary.configSnapshot.negativeMarking
+                ? 'امتیاز خالص آزمون'
+                : activeSummary.peakDifficultyLevel
+                  ? 'اوج سطح / امتیاز'
+                  : 'امتیاز ثبت‌شده'}
             </span>
-            <strong className="mt-1.5 block text-2xl font-bold text-[var(--accent-ink)] tabular-nums">
-              +{formatPersianNumber(activeSummary.totalPointsEarned)}
+            <strong
+              dir="ltr"
+              className={`mt-1.5 inline-block text-2xl font-bold tabular-nums ${
+                activeSummary.totalPointsEarned < 0
+                  ? 'text-[var(--danger-ink)]'
+                  : 'text-[var(--accent-ink)]'
+              }`}
+            >
+              {activeSummary.totalPointsEarned > 0
+                ? `+${formatPersianNumber(activeSummary.totalPointsEarned)}`
+                : formatPersianNumber(activeSummary.totalPointsEarned)}
             </strong>
-            {activeSummary.peakDifficultyLevel && (
+            {activeSummary.configSnapshot.negativeMarking && (
               <span className="mt-1 block text-[11px] text-[var(--text-muted)] tabular-nums">
-                بالاترین سطح: {formatPersianNumber(activeSummary.peakDifficultyLevel)}
+                خام: <span dir="ltr">+{formatPersianNumber(activeSummary.rawPointsEarned ?? activeSummary.totalPointsEarned)}</span>
+                {' · '}
+                جریمه: <span dir="ltr">-{formatPersianNumber(activeSummary.negativePenaltyPoints ?? 0)}</span>
               </span>
             )}
+            {!activeSummary.configSnapshot.negativeMarking && activeSummary.peakDifficultyLevel ? (
+              <span className="mt-1 block text-[11px] text-[var(--text-muted)] tabular-nums">
+                بالاترین سطح حل‌شده: {formatPersianNumber(activeSummary.peakDifficultyLevel)}
+              </span>
+            ) : null}
           </div>
         </section>
 
@@ -1008,7 +1057,15 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                         ) : (
                           <>
                             <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                            غلط
+                            <span>
+                              غلط
+                              {item.pointsEarned < 0 ? (
+                                <>
+                                  {' '}
+                                  (<span dir="ltr">-{formatPersianNumber(Math.abs(item.pointsEarned))}</span>)
+                                </>
+                              ) : null}
+                            </span>
                           </>
                         )}
                       </span>
@@ -1358,10 +1415,16 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                     >
                       <p className="font-semibold">
                         {timedOutIndices[currentIdx]
-                          ? 'زمان این سوال به پایان رسید.'
+                          ? 'زمان این سوال به پایان رسید (زنجیره پاسخ درست صفر شد).'
                           : selectedDisplay === currentItem.displayCorrectIndex
-                            ? `پاسخ درست بود (+${formatPersianNumber(instantPointsByIdx[currentIdx] ?? getDifficultyMeta(currentItem.question.difficulty).basePoints)} امتیاز)`
-                            : `پاسخ نادرست بود. گزینه صحیح: ${OPTION_LETTERS[currentItem.displayCorrectIndex]}`}
+                            ? instantPointsByIdx[currentIdx] !== undefined
+                              ? `پاسخ درست بود (+${formatPersianNumber(instantPointsByIdx[currentIdx])} امتیاز)`
+                              : 'پاسخ درست بود (در حال ثبت امتیاز...)'
+                            : `پاسخ نادرست بود. گزینه صحیح: ${OPTION_LETTERS[currentItem.displayCorrectIndex]}${
+                                runConfig.negativeMarking
+                                  ? ` (-${formatPersianNumber(calculateNegativeMarkingPenalty(currentItem.question.difficulty))} امتیاز منفی)`
+                                  : ''
+                              }`}
                       </p>
                       {currentItem.question.explanation && (
                         <p className="leading-relaxed opacity-95">
@@ -2009,7 +2072,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                       </td>
                       <td className="py-3 px-3 tabular-nums whitespace-nowrap">
                         <span
-                          className={`font-bold ${
+                          dir="ltr"
+                          className={`inline-block font-bold ${
                             pct >= 70
                               ? 'text-[var(--success-ink)]'
                               : pct >= 40
@@ -2017,7 +2081,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                                 : 'text-[var(--danger-ink)]'
                           }`}
                         >
-                          {formatPersianNumber(pct)}٪
+                          {formatPersianNumber(pct)}%
                         </span>
                       </td>
                       <td className="py-3 px-3 text-[var(--text-secondary)] tabular-nums whitespace-nowrap">

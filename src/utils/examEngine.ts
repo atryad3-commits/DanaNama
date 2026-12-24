@@ -7,7 +7,7 @@ import {
   QuestionCategory,
 } from '../types/knowledge';
 import {buildProfileQuestionStatsMap} from './analytics';
-import {getDifficultyMeta} from './difficulty';
+import {calculateNegativeMarkingPenalty, getDifficultyMeta} from './difficulty';
 import {cryptoRandomInt, cryptoShuffle, shuffleOptionsWithCorrectIndex} from './random';
 
 export interface ExamPresetDefinition {
@@ -333,6 +333,8 @@ export interface ExamScoreSummary {
   flaggedCount: number;
   rawAccuracyPercent: number;
   netPercent: number;
+  rawPointsEarned: number;
+  negativePenaltyPoints: number;
   totalPointsEarned: number;
 }
 
@@ -346,7 +348,8 @@ export function computeExamScoreSummary(
   let correctCount = 0;
   let wrongCount = 0;
   let flaggedCount = 0;
-  let totalPointsEarned = 0;
+  let rawPointsEarned = 0;
+  let negativePenaltyPoints = 0;
 
   for (const item of items) {
     if (item.isFlagged) flaggedCount += 1;
@@ -354,12 +357,23 @@ export function computeExamScoreSummary(
       answeredCount += 1;
       if (item.isCorrect) {
         correctCount += 1;
+        rawPointsEarned += Math.max(0, item.pointsEarned);
       } else {
         wrongCount += 1;
+        if (negativeMarking) {
+          const itemPenalty =
+            item.pointsEarned < 0
+              ? Math.abs(item.pointsEarned)
+              : calculateNegativeMarkingPenalty(item.difficulty);
+          negativePenaltyPoints += itemPenalty;
+        }
       }
-      totalPointsEarned += item.pointsEarned;
     }
   }
+
+  const totalPointsEarned = negativeMarking
+    ? rawPointsEarned - negativePenaltyPoints
+    : rawPointsEarned;
 
   const blankCount = Math.max(0, totalQuestions - answeredCount);
   const rawAccuracyPercent = Math.round((correctCount / safeTotal) * 1000) / 10;
@@ -379,6 +393,8 @@ export function computeExamScoreSummary(
     flaggedCount,
     rawAccuracyPercent,
     netPercent,
+    rawPointsEarned,
+    negativePenaltyPoints,
     totalPointsEarned,
   };
 }

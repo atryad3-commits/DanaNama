@@ -177,15 +177,49 @@ export function getDifficultyMeta(raw: unknown): DifficultyMeta {
   return BY_VALUE.get(normalized) ?? DIFFICULTY_LEVELS[4];
 }
 
+export const STREAK_BONUS_STEP = 2;
+export const MAX_STREAK_BONUS = 20;
+
+export function calculateNegativeMarkingPenalty(difficulty: DifficultyLevel): number {
+  const basePoints = getDifficultyMeta(difficulty).basePoints;
+  return Math.round(basePoints / 3);
+}
+
 export function calculateDifficultyAnswerPoints(
   difficulty: DifficultyLevel,
   newStreak: number
 ): {basePoints: number; streakBonus: number; totalPoints: number} {
   const meta = getDifficultyMeta(difficulty);
-  const streakBonus = Math.min(20, Math.max(0, (newStreak - 1) * 2));
+  const streakBonus = Math.min(MAX_STREAK_BONUS, Math.max(0, (newStreak - 1) * STREAK_BONUS_STEP));
   return {
     basePoints: meta.basePoints,
     streakBonus,
     totalPoints: meta.basePoints + streakBonus,
   };
 }
+
+export function calculateAnswerScoring(
+  difficulty: DifficultyLevel,
+  newStreak: number,
+  isCorrect: boolean,
+  options?: {negativeMarking?: boolean}
+): {basePoints: number; streakBonus: number; penaltyPoints: number; totalPoints: number} {
+  const meta = getDifficultyMeta(difficulty);
+  if (isCorrect) {
+    const {basePoints, streakBonus, totalPoints} = calculateDifficultyAnswerPoints(
+      difficulty,
+      newStreak
+    );
+    return {basePoints, streakBonus, penaltyPoints: 0, totalPoints};
+  }
+  const penaltyPoints = options?.negativeMarking
+    ? calculateNegativeMarkingPenalty(difficulty)
+    : 0;
+  return {
+    basePoints: meta.basePoints,
+    streakBonus: 0,
+    penaltyPoints,
+    totalPoints: penaltyPoints > 0 ? -penaltyPoints : 0,
+  };
+}
+

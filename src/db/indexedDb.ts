@@ -27,9 +27,12 @@ import {
 } from '../utils/deduplication';
 import {type ProfileQuestionStats} from '../utils/analytics';
 import {
+  calculateAnswerScoring,
   calculateDifficultyAnswerPoints,
+  calculateNegativeMarkingPenalty,
   getDifficultyMeta,
   isLegacyDifficultyValue,
+  MAX_STREAK_BONUS,
   normalizeDifficultyLevel,
 } from '../utils/difficulty';
 import {sanitizeHttpUrl} from '../utils/importExport';
@@ -818,9 +821,10 @@ export async function correctQuestionRecord(
     let newCorrectCount = 0;
     let newScoreSum = 0;
 
-    const oldBasePts = getDifficultyMeta(existing.difficulty).basePoints;
+    const oldNormDifficulty = normalizeDifficultyLevel(existing.difficulty);
+    const oldBasePts = getDifficultyMeta(oldNormDifficulty).basePoints;
     const newBasePts = getDifficultyMeta(cleanDifficulty).basePoints;
-    const difficultyChanged = existing.difficulty !== cleanDifficulty;
+    const difficultyChanged = oldNormDifficulty !== cleanDifficulty;
 
     nextHistory = existing.answerHistory.map((rec) => {
       if (rec.isCorrect) oldCorrectCount += 1;
@@ -831,7 +835,10 @@ export async function correctQuestionRecord(
       if (isNowCorrect) {
         if (rec.isCorrect && rec.pointsEarned > 0) {
           if (difficultyChanged) {
-            const preservedBonus = Math.max(0, rec.pointsEarned - oldBasePts);
+            const preservedBonus = Math.min(
+              MAX_STREAK_BONUS,
+              Math.max(0, rec.pointsEarned - oldBasePts)
+            );
             newPts = newBasePts + preservedBonus;
           } else {
             newPts = rec.pointsEarned;
@@ -1727,9 +1734,9 @@ export async function createProfile(input: CreateProfileInput): Promise<LocalUse
       }
     }
 
-    totalAnswered = Math.max(importedCount, rawMeta?.totalAnswered || 0);
-    totalCorrect = Math.max(importedCorrect, rawMeta?.totalCorrect || 0);
-    totalScore = Math.max(importedScore, rawMeta?.totalScore || 0);
+    totalAnswered = importedCount > 0 ? importedCount : rawMeta?.totalAnswered || 0;
+    totalCorrect = importedCount > 0 ? importedCorrect : rawMeta?.totalCorrect || 0;
+    totalScore = Math.max(0, importedCount > 0 ? importedScore : rawMeta?.totalScore || 0);
     currentStreak = rawMeta?.currentStreak || 0;
     bestStreak = rawMeta?.bestStreak || 0;
   }
@@ -1854,7 +1861,8 @@ export async function recordProfileAnswer(
   profileId: string,
   question: KnowledgeQuestion,
   selectedIndex: number,
-  answeredAtIso?: string
+  answeredAtIso?: string,
+  options?: {negativeMarking?: boolean}
 ): Promise<{
   profile: LocalUserProfile;
   entry: ProfileAnswerHistoryEntry;
@@ -1871,7 +1879,8 @@ export async function recordProfileAnswer(
 
   const isCorrect = selectedIndex === question.correctIndex;
   const newStreak = isCorrect ? profile.currentStreak + 1 : 0;
-  const pointsEarned = isCorrect ? getPointsForDifficulty(question.difficulty, newStreak) : 0;
+  const scoring = calculateAnswerScoring(question.difficulty, newStreak, isCorrect, options);
+  const pointsEarned = scoring.totalPoints;
   const now = answeredAtIso || new Date().toISOString();
 
   const entry: ProfileAnswerHistoryEntry = {
@@ -1888,12 +1897,15 @@ export async function recordProfileAnswer(
     correctOptionText: question.options[question.correctIndex] ?? '',
     isCorrect,
     pointsEarned,
+    ...(options?.negativeMarking
+      ? {negativeMarking: true, penaltyPoints: scoring.penaltyPoints}
+      : {}),
     answeredAt: now,
   };
 
   const updatedProfile: LocalUserProfile = {
     ...profile,
-    totalScore: profile.totalScore + pointsEarned,
+    totalScore: Math.max(0, profile.totalScore + pointsEarned),
     totalAnswered: profile.totalAnswered + 1,
     totalCorrect: profile.totalCorrect + (isCorrect ? 1 : 0),
     currentStreak: newStreak,
@@ -1905,6 +1917,38 @@ export async function recordProfileAnswer(
   pStore.put(updatedProfile);
   await txDone(tx);
   return {profile: updatedProfile, entry};
+}
+
+export async function resetProfileStreak(profileId: string): Promise<LocalUserProfile | null> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILES, STORE_META], 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+  const mStore = tx.objectStore(STORE_META);
+
+  const [profile, rawMeta] = await Promise.all([
+    reqToPromise(pStore.get(profileId)) as Promise<LocalUserProfile | undefined>,
+    reqToPromise(mStore.get('primary')) as Promise<Partial<UserKnowledgeMeta> | undefined>,
+  ]);
+
+  let updatedProfile: LocalUserProfile | null = null;
+  if (profile) {
+    updatedProfile =
+      profile.currentStreak === 0 ? profile : {...profile, currentStreak: 0};
+    if (profile.currentStreak !== 0) {
+      pStore.put(updatedProfile);
+    }
+  }
+  if (rawMeta && rawMeta.currentStreak) {
+    mStore.put({
+      ...DEFAULT_META,
+      ...rawMeta,
+      id: 'primary',
+      currentStreak: 0,
+    });
+  }
+
+  await txDone(tx);
+  return updatedProfile;
 }
 
 export async function getProfileHistory(profileId: string): Promise<ProfileAnswerHistoryEntry[]> {
@@ -1939,23 +1983,33 @@ export async function syncProfileHistoryOnQuestionCorrection(
   }
 
   const cleanDifficulty = normalizeDifficultyLevel(updatedQuestion.difficulty);
-  const oldBasePts = getDifficultyMeta(oldDifficulty).basePoints;
+  const fallbackOldDiff = normalizeDifficultyLevel(oldDifficulty);
   const newBasePts = getDifficultyMeta(cleanDifficulty).basePoints;
-  const difficultyChanged = oldDifficulty !== cleanDifficulty;
 
   const deltas = new Map<string, {correctDelta: number; scoreDelta: number}>();
 
   for (const row of matching) {
+    const rowOldDifficulty = row.difficulty
+      ? normalizeDifficultyLevel(row.difficulty)
+      : fallbackOldDiff;
+    const rowOldBasePts = getDifficultyMeta(rowOldDifficulty).basePoints;
+    const rowDifficultyChanged = rowOldDifficulty !== cleanDifficulty;
+
     const isNowCorrect = row.selectedIndex === updatedQuestion.correctIndex;
     let newPts = row.pointsEarned;
     let nextCorrect = row.isCorrect;
+    let nextPenalty = row.penaltyPoints;
 
     if (recalculatePastAnswers) {
       nextCorrect = isNowCorrect;
       if (isNowCorrect) {
+        nextPenalty = row.negativeMarking ? 0 : undefined;
         if (row.isCorrect && row.pointsEarned > 0) {
-          if (difficultyChanged) {
-            const preservedBonus = Math.max(0, row.pointsEarned - oldBasePts);
+          if (rowDifficultyChanged) {
+            const preservedBonus = Math.min(
+              MAX_STREAK_BONUS,
+              Math.max(0, row.pointsEarned - rowOldBasePts)
+            );
             newPts = newBasePts + preservedBonus;
           } else {
             newPts = row.pointsEarned;
@@ -1963,7 +2017,12 @@ export async function syncProfileHistoryOnQuestionCorrection(
         } else {
           newPts = newBasePts;
         }
+      } else if (row.negativeMarking) {
+        const penalty = calculateNegativeMarkingPenalty(cleanDifficulty);
+        nextPenalty = penalty;
+        newPts = -penalty;
       } else {
+        nextPenalty = undefined;
         newPts = 0;
       }
 
@@ -1978,14 +2037,17 @@ export async function syncProfileHistoryOnQuestionCorrection(
       questionCode: updatedQuestion.code || row.questionCode,
       questionText: updatedQuestion.questionText,
       category: updatedQuestion.category,
-      difficulty: cleanDifficulty,
-      selectedOptionText: updatedQuestion.options[row.selectedIndex] ?? row.selectedOptionText,
+      difficulty: recalculatePastAnswers ? cleanDifficulty : rowOldDifficulty,
+      selectedOptionText: recalculatePastAnswers
+        ? updatedQuestion.options[row.selectedIndex] ?? row.selectedOptionText
+        : row.selectedOptionText,
       correctIndex: recalculatePastAnswers ? updatedQuestion.correctIndex : row.correctIndex,
       correctOptionText: recalculatePastAnswers
         ? updatedQuestion.options[updatedQuestion.correctIndex] ?? row.correctOptionText
         : row.correctOptionText,
       isCorrect: nextCorrect,
       pointsEarned: newPts,
+      ...(row.negativeMarking ? {negativeMarking: true, penaltyPoints: nextPenalty ?? 0} : {}),
     });
   }
 
@@ -2160,7 +2222,7 @@ export async function pruneOrphanedProfileHistory(
           ...profile,
           totalAnswered: keptTotal,
           totalCorrect: keptCorrect,
-          totalScore: keptScore,
+          totalScore: Math.max(0, keptScore),
           lastActiveAt: new Date().toISOString(),
         }
       : profile;

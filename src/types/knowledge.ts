@@ -255,6 +255,8 @@ export interface ProfileAnswerHistoryEntry {
   correctOptionText: string;
   isCorrect: boolean;
   pointsEarned: number;
+  negativeMarking?: boolean;
+  penaltyPoints?: number;
   answeredAt: string;
 }
 
@@ -355,6 +357,8 @@ export interface ExamSessionRecord {
   rawAccuracyPercent: number; // correct / total * 100
   netPercent: number; // negative-adjusted percentage (clamped -33.33..100)
   totalPointsEarned: number;
+  rawPointsEarned?: number;
+  negativePenaltyPoints?: number;
   elapsedSec: number;
   livesRemaining?: number;
   peakDifficultyLevel?: number;

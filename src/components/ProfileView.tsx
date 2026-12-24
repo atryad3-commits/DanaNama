@@ -797,8 +797,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <td className="py-3 px-3 min-w-[140px] text-[var(--text-secondary)]">
                           {row.correctOptionText || `گزینه ${formatPersianNumber(row.correctIndex + 1)}`}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap tabular-nums font-semibold text-[var(--text-primary)]">
-                          {row.pointsEarned > 0 ? `+${formatPersianNumber(row.pointsEarned)}` : '۰'}
+                        <td className="py-3 px-3 whitespace-nowrap tabular-nums font-semibold">
+                          <span
+                            dir="ltr"
+                            className={`inline-block ${
+                              row.pointsEarned > 0
+                                ? 'text-[var(--success-ink)]'
+                                : row.pointsEarned < 0
+                                  ? 'text-[var(--danger-ink)]'
+                                  : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {row.pointsEarned > 0
+                              ? `+${formatPersianNumber(row.pointsEarned)}`
+                              : formatPersianNumber(row.pointsEarned)}
+                          </span>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap tabular-nums text-[var(--text-muted)]">
                           {formatPersianDate(row.answeredAt)}
