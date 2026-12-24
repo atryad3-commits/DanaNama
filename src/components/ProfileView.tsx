@@ -33,10 +33,12 @@ import {QuestionCodeBadge} from './QuestionCodeBadge';
 
 interface ProfileViewProps {
   profile: LocalUserProfile;
+  allProfiles?: LocalUserProfile[];
   history: ProfileAnswerHistoryEntry[];
   questions: KnowledgeQuestion[];
   onUpdateProfile: (patch: UpdateProfileInput) => Promise<void>;
   onClearHistory: (currentPin?: string) => Promise<void>;
+  onPruneOrphans?: () => Promise<number>;
   onDeleteProfile: (currentPin?: string) => Promise<void>;
   onLogout: () => void;
   onPracticeQuestion: (question: KnowledgeQuestion) => void;
@@ -57,10 +59,12 @@ function toLocalDayKey(isoOrDate: string | Date): string {
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
+  allProfiles,
   history,
   questions,
   onUpdateProfile,
   onClearHistory,
+  onPruneOrphans,
   onDeleteProfile,
   onLogout,
   onPracticeQuestion,
@@ -88,6 +92,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [dangerPin, setDangerPin] = useState('');
   const [dangerBusy, setDangerBusy] = useState(false);
   const [dangerError, setDangerError] = useState<string | null>(null);
+  const [pruneBusy, setPruneBusy] = useState(false);
 
   const questionById = useMemo(() => {
     const map = new Map<string, KnowledgeQuestion>();
@@ -96,6 +101,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
     return map;
   }, [questions]);
+
+  const orphanCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < history.length; i += 1) {
+      if (!questionById.has(history[i].questionId)) count += 1;
+    }
+    return count;
+  }, [history, questionById]);
+
+  const rankedProfiles = useMemo(() => {
+    if (!allProfiles || allProfiles.length <= 1) return [];
+    return [...allProfiles].sort((a, b) => b.totalScore - a.totalScore);
+  }, [allProfiles]);
 
   // Single O(N) pass for today's count and category breakdown
   const stats = useMemo(() => {
@@ -836,6 +854,110 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </>
         )}
       </section>
+
+      {/* Local Multi-Profile Comparison (Summary only — no PINs or private history) */}
+      {rankedProfiles.length > 1 && (
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-[var(--border-hairline)]">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              مقایسه پروفایل‌های این دستگاه
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              فقط خلاصه امتیاز و دقت کاربران نمایش داده می‌شود و جزئیات پاسخ‌ها کاملاً خصوصی باقی می‌ماند.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                  <th className="py-2.5 px-4 font-semibold">رتبه</th>
+                  <th className="py-2.5 px-4 font-semibold">کاربر</th>
+                  <th className="py-2.5 px-4 font-semibold">امتیاز کل</th>
+                  <th className="py-2.5 px-4 font-semibold">پاسخ‌ها</th>
+                  <th className="py-2.5 px-4 font-semibold">دقت</th>
+                  <th className="py-2.5 px-4 font-semibold">بهترین زنجیره</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {rankedProfiles.map((p, idx) => {
+                  const isMe = p.id === profile.id;
+                  const acc =
+                    p.totalAnswered > 0 ? Math.round((p.totalCorrect / p.totalAnswered) * 100) : 0;
+                  return (
+                    <tr
+                      key={p.id}
+                      className={isMe ? 'bg-[var(--accent-soft)]/50' : 'hover:bg-[var(--bg-subtle)]/60'}
+                    >
+                      <td className="py-2.5 px-4 tabular-nums font-bold text-[var(--text-secondary)]">
+                        {formatPersianNumber(idx + 1)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                            style={{backgroundColor: p.avatarColor}}
+                            aria-hidden="true"
+                          >
+                            {getProfileInitials(p.displayName)}
+                          </span>
+                          <span className="font-medium text-[var(--text-primary)]">
+                            {p.displayName}
+                            {isMe && (
+                              <span className="mr-1.5 text-[11px] font-normal text-[var(--accent-ink)]">
+                                (شما)
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 tabular-nums font-bold text-[var(--text-primary)]">
+                        {formatPersianNumber(p.totalScore)}
+                      </td>
+                      <td className="py-2.5 px-4 tabular-nums text-[var(--text-secondary)]">
+                        {formatPersianNumber(p.totalAnswered)}
+                      </td>
+                      <td className="py-2.5 px-4 tabular-nums text-[var(--text-secondary)]">
+                        {formatPersianNumber(acc)}٪
+                      </td>
+                      <td className="py-2.5 px-4 tabular-nums text-[var(--text-secondary)]">
+                        {formatPersianNumber(p.bestStreak)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Orphaned History Cleanup Hint */}
+      {orphanCount > 0 && onPruneOrphans && (
+        <section className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[var(--warning-text)]">
+            {formatPersianNumber(orphanCount)} رکورد در سابقه شما مربوط به سوالاتی است که حذف یا جایگزین شده‌اند.
+          </p>
+          <button
+            type="button"
+            disabled={pruneBusy}
+            onClick={async () => {
+              setPruneBusy(true);
+              try {
+                const removed = await onPruneOrphans();
+                setSaveNotice(
+                  `${formatPersianNumber(removed)} رکورد مربوط به سوالات حذف‌شده پاک‌سازی و آمار دوباره محاسبه شد.`
+                );
+              } finally {
+                setPruneBusy(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning-border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60 shrink-0 cursor-pointer"
+          >
+            {pruneBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            <span>پاک‌سازی رکوردهای حذف‌شده</span>
+          </button>
+        </section>
+      )}
 
       {/* Safe Inline 2-Step Management */}
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">

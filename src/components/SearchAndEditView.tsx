@@ -22,6 +22,7 @@ import {DIFFICULTY_LEVELS} from '../utils/difficulty';
 import {formatPersianNumber} from '../utils/importExport';
 import {
   buildQuestionSearchIndex,
+  type IndexedQuestionSearchEntry,
   SEARCH_FIELD_LABELS,
   searchQuestionsInIndex,
   SearchScope,
@@ -34,6 +35,7 @@ import {QuestionVisuals} from './QuestionVisuals';
 
 interface SearchAndEditViewProps {
   questions: KnowledgeQuestion[];
+  sharedSearchIndex?: IndexedQuestionSearchEntry[];
   initialQuery?: string;
   onConsumeInitialQuery?: () => void;
   onCorrectQuestion: (
@@ -88,6 +90,7 @@ const HighlightedText: React.FC<{text: string; query: string}> = ({text, query})
 
 export const SearchAndEditView: React.FC<SearchAndEditViewProps> = ({
   questions,
+  sharedSearchIndex,
   initialQuery = '',
   onConsumeInitialQuery,
   onCorrectQuestion,
@@ -123,8 +126,12 @@ export const SearchAndEditView: React.FC<SearchAndEditViewProps> = ({
 
   const deferredQuery = useDeferredValue(query);
 
-  // Build normalized search index once per bank update for smooth 11k+ search
-  const searchIndex = useMemo(() => buildQuestionSearchIndex(questions), [questions]);
+  // Reuse centralized search index from App when supplied (avoids rebuilding on 11k+ banks)
+  const localIndex = useMemo(
+    () => (sharedSearchIndex ? [] : buildQuestionSearchIndex(questions)),
+    [questions, sharedSearchIndex]
+  );
+  const searchIndex = sharedSearchIndex ?? localIndex;
 
   const results = useMemo(
     () =>

@@ -27,6 +27,7 @@ import {
   QuestionOrigin,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {sanitizeQuestionMedia} from '../utils/media';
 import {computeBackupChecksum, formatQuestionCode, parseQuestionCodeNumber} from '../utils/questionCode';
 
 export interface CloudSyncStatsSummary {
@@ -73,7 +74,8 @@ function getCategoryStatDocId(category: string): string {
 
 function serializeQuestionForCloud(
   uid: string,
-  q: KnowledgeQuestion
+  q: KnowledgeQuestion,
+  existingCreatedAt?: unknown
 ): Record<string, unknown> {
   const codeStr = q.code && /^DN-\d{4,7}$/.test(q.code) ? q.code : formatQuestionCode(1);
   const codeNum = parseQuestionCodeNumber(codeStr) ?? 1;
@@ -96,6 +98,18 @@ function serializeQuestionForCloud(
     q.media.imageUrl.length <= 1500
       ? q.media.imageUrl
       : undefined;
+
+  let chartJson: string | undefined;
+  if (q.media?.chart) {
+    try {
+      const serialized = JSON.stringify(q.media.chart);
+      if (serialized.length <= 4000) {
+        chartJson = serialized;
+      }
+    } catch {
+      chartJson = undefined;
+    }
+  }
 
   const docData: Record<string, unknown> = {
     ownerId: uid,
@@ -120,10 +134,11 @@ function serializeQuestionForCloud(
     answerCount: q.answerHistory.length,
     correctCount,
     wrongCount,
-    hasMedia: Boolean(q.media?.formulaLatex || imageUrl || q.media?.chart),
+    hasMedia: Boolean(q.media?.formulaLatex || imageUrl || chartJson),
     revision: Math.max(1, Math.trunc(q.revision || 1)),
     originDeviceId: sanitizeDocId(q.originDeviceId || 'local-node', 'dev'),
-    createdAt: serverTimestamp(),
+    // Preserve immutable createdAt on updates so Firestore rules always accept repeat syncs
+    createdAt: existingCreatedAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
@@ -137,6 +152,7 @@ function serializeQuestionForCloud(
   if (q.media?.imageCaption && q.media.imageCaption.length <= 500) {
     docData.imageCaption = q.media.imageCaption;
   }
+  if (chartJson) docData.chartJson = chartJson;
   if (q.deletedAt) docData.deletedAt = q.deletedAt.slice(0, 64);
 
   return docData;
@@ -264,6 +280,36 @@ export async function syncLocalBankToFirestore(
   const qColPath = `users/${uid}/questions`;
   let uploadedQuestions = 0;
 
+  // 0. Preload existing createdAt timestamps (paginated) so repeat upserts preserve immutable createdAt
+  const existingCreatedAt = new Map<string, unknown>();
+  let cursorDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  while (true) {
+    const qPage: Query<DocumentData> = cursorDoc
+      ? query(
+          collection(db, qColPath),
+          where('ownerId', '==', uid),
+          orderBy(documentId(), 'asc'),
+          startAfter(cursorDoc),
+          limit(PULL_PAGE_SIZE)
+        )
+      : query(
+          collection(db, qColPath),
+          where('ownerId', '==', uid),
+          orderBy(documentId(), 'asc'),
+          limit(PULL_PAGE_SIZE)
+        );
+    const snap: QuerySnapshot<DocumentData> = await getDocs(qPage);
+    if (snap.empty) break;
+    for (const d of snap.docs) {
+      const data = d.data();
+      if (data.createdAt !== undefined) {
+        existingCreatedAt.set(d.id, data.createdAt);
+      }
+    }
+    if (snap.docs.length < PULL_PAGE_SIZE) break;
+    cursorDoc = snap.docs[snap.docs.length - 1];
+  }
+
   // 1. Chunked batched upsert of compact normalized question documents
   for (let i = 0; i < questions.length; i += MAX_BATCH_OPS) {
     const slice = questions.slice(i, i + MAX_BATCH_OPS);
@@ -272,7 +318,7 @@ export async function syncLocalBankToFirestore(
       const q = slice[j];
       const docId = sanitizeDocId(q.id, 'q');
       const ref = doc(db, qColPath, docId);
-      batch.set(ref, serializeQuestionForCloud(uid, q));
+      batch.set(ref, serializeQuestionForCloud(uid, q, existingCreatedAt.get(docId)));
     }
     try {
       await batch.commit();
@@ -456,14 +502,25 @@ export async function pullCloudBankPaginated(
         curatedBy: typeof data.curatedBy === 'string' ? data.curatedBy : undefined,
         difficulty: data.difficulty as DifficultyLevel,
         origin: (data.origin as QuestionOrigin) || QuestionOrigin.Manual,
-        media:
-          data.formulaLatex || data.imageUrl || data.imageCaption
-            ? {
-                formulaLatex: data.formulaLatex || undefined,
-                imageUrl: data.imageUrl || undefined,
-                imageCaption: data.imageCaption || undefined,
-              }
-            : undefined,
+        media: (() => {
+          let parsedChart: unknown;
+          if (typeof data.chartJson === 'string' && data.chartJson.trim()) {
+            try {
+              parsedChart = JSON.parse(data.chartJson);
+            } catch {
+              parsedChart = undefined;
+            }
+          }
+          if (!data.formulaLatex && !data.imageUrl && !data.imageCaption && !parsedChart) {
+            return undefined;
+          }
+          return sanitizeQuestionMedia({
+            formulaLatex: data.formulaLatex || undefined,
+            imageUrl: data.imageUrl || undefined,
+            imageCaption: data.imageCaption || undefined,
+            chart: parsedChart as KnowledgeQuestion['media'] extends {chart?: infer C} ? C : never,
+          });
+        })(),
         shownCount: typeof data.shownCount === 'number' ? data.shownCount : 0,
         lastShownAt: typeof data.lastShownAt === 'string' ? data.lastShownAt : null,
         answerHistory: [],

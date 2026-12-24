@@ -7,11 +7,34 @@ import {
 import {
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  QuizSelectionMode,
   ServerBackupSnapshotInfo,
   SyncExchangeResponse,
   SyncNodeInfo,
 } from '../types/knowledge';
 import {INetworkSyncTransport} from './storageAdapter';
+
+const SYNC_CHUNK_SIZE = 500;
+let runtimeSyncToken = '';
+
+export function setRuntimeSyncToken(token: string): void {
+  runtimeSyncToken = token.trim();
+}
+
+export function getRuntimeSyncToken(): string {
+  return runtimeSyncToken;
+}
+
+function buildSyncHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  if (runtimeSyncToken) {
+    headers.Authorization = `Bearer ${runtimeSyncToken}`;
+  }
+  return headers;
+}
 
 function normalizeBaseUrl(customUrl?: string): string {
   const trimmed = (customUrl ?? '').trim().replace(/\/+$/, '');
@@ -35,7 +58,7 @@ export const httpSyncTransport: INetworkSyncTransport = {
     const base = normalizeBaseUrl(baseUrl);
     const res = await fetch(`${base}/api/sync/info`, {
       method: 'GET',
-      headers: {Accept: 'application/json'},
+      headers: buildSyncHeaders(),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -51,7 +74,7 @@ export const httpSyncTransport: INetworkSyncTransport = {
     const base = normalizeBaseUrl(baseUrl);
     const res = await fetch(`${base}/api/sync/exchange`, {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: buildSyncHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify(params),
     });
     const data = await res.json().catch(() => ({}));
@@ -69,40 +92,83 @@ export interface SyncReport {
   pulledInserted: number;
   pulledMerged: number;
   serverTotalQuestions: number;
+  chunksSent: number;
 }
 
 export async function runBidirectionalNetworkSync(
-  customServerUrl?: string
+  customServerUrl?: string,
+  onProgress?: (done: number, total: number) => void
 ): Promise<SyncReport> {
   const meta = await getMetaStats();
   const targetUrl = customServerUrl !== undefined ? customServerUrl : meta.networkSyncUrl;
 
-  // On first sync (lastSyncedAt === null), exchange all local questions so server and client converge cleanly
   const changes = await getPendingSyncChanges(meta.lastSyncedAt);
+  const totalChanges = changes.length;
 
-  const response = await httpSyncTransport.exchange(
-    {
-      deviceId: meta.deviceId,
-      since: meta.lastSyncedAt,
-      changes,
-    },
-    targetUrl
-  );
+  let pulledInserted = 0;
+  let pulledMerged = 0;
+  let lastServerNodeId = 'server-node';
+  let lastServerTime = new Date().toISOString();
+  let lastServerTotalQuestions = 0;
+  let chunksSent = 0;
 
-  const applied = await applyRemoteSyncChanges(response.remoteChanges);
+  if (totalChanges === 0) {
+    // Still pull remote changes when client has nothing pending
+    const response = await httpSyncTransport.exchange(
+      {
+        deviceId: meta.deviceId,
+        since: meta.lastSyncedAt,
+        changes: [],
+      },
+      targetUrl
+    );
+    const applied = await applyRemoteSyncChanges(response.remoteChanges);
+    pulledInserted += applied.inserted;
+    pulledMerged += applied.merged;
+    lastServerNodeId = response.serverNodeId;
+    lastServerTime = response.serverTime;
+    lastServerTotalQuestions = response.stats.serverTotalQuestions;
+    chunksSent = 1;
+  } else {
+    // Chunk uploads to keep large banks (11k–50k+) safely under server record & body limits
+    for (let i = 0; i < totalChanges; i += SYNC_CHUNK_SIZE) {
+      const slice = changes.slice(i, i + SYNC_CHUNK_SIZE);
+      const isLastChunk = i + SYNC_CHUNK_SIZE >= totalChanges;
+      const response = await httpSyncTransport.exchange(
+        {
+          deviceId: meta.deviceId,
+          // Request remote delta only on the final chunk to avoid redundant pulls
+          since: isLastChunk ? meta.lastSyncedAt : new Date().toISOString(),
+          changes: slice,
+        },
+        targetUrl
+      );
+      if (isLastChunk || response.remoteChanges.length > 0) {
+        const applied = await applyRemoteSyncChanges(response.remoteChanges);
+        pulledInserted += applied.inserted;
+        pulledMerged += applied.merged;
+      }
+      lastServerNodeId = response.serverNodeId;
+      lastServerTime = response.serverTime;
+      lastServerTotalQuestions = response.stats.serverTotalQuestions;
+      chunksSent += 1;
+      onProgress?.(Math.min(i + slice.length, totalChanges), totalChanges);
+    }
+  }
 
   await updateMetaStats({
-    lastSyncedAt: response.serverTime,
+    lastSyncedAt: lastServerTime,
     networkSyncUrl: normalizeBaseUrl(targetUrl),
   });
 
   return {
-    serverNodeId: response.serverNodeId,
-    serverTime: response.serverTime,
-    pushedCount: changes.length,
-    pulledInserted: applied.inserted,
-    pulledMerged: applied.merged,
-    serverTotalQuestions: response.stats.serverTotalQuestions,
+    serverNodeId: lastServerNodeId,
+    serverTime: lastServerTime,
+    pushedCount: totalChanges,
+    pulledInserted,
+    pulledMerged,
+    serverTotalQuestions: lastServerTotalQuestions,
+    chunksSent,
   };
 }
 
@@ -112,7 +178,7 @@ export async function listServerBackups(
   const base = normalizeBaseUrl(customServerUrl);
   const res = await fetch(`${base}/api/sync/backups`, {
     method: 'GET',
-    headers: {Accept: 'application/json'},
+    headers: buildSyncHeaders(),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -128,7 +194,7 @@ export async function createServerBackup(
   const base = normalizeBaseUrl(customServerUrl);
   const res = await fetch(`${base}/api/sync/backups`, {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: buildSyncHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({label}),
   });
   const data = await res.json().catch(() => ({}));
@@ -143,6 +209,26 @@ export function getServerBackupDownloadUrl(id: string, customServerUrl?: string)
   return `${base}/api/sync/backups/${encodeURIComponent(id)}/download`;
 }
 
+export async function downloadServerBackupAuthenticated(
+  id: string,
+  customServerUrl?: string
+): Promise<{filename: string; content: string}> {
+  const url = getServerBackupDownloadUrl(id, customServerUrl);
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: buildSyncHeaders(),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'خطا در دانلود فایل پشتیبان سرور');
+  }
+  const content = await res.text();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || `${id}.json`;
+  return {filename, content};
+}
+
 export async function restoreServerBackup(
   id: string,
   customServerUrl?: string
@@ -155,7 +241,7 @@ export async function restoreServerBackup(
   const base = normalizeBaseUrl(customServerUrl);
   const res = await fetch(`${base}/api/sync/backups/${encodeURIComponent(id)}/restore`, {
     method: 'POST',
-    headers: {Accept: 'application/json'},
+    headers: buildSyncHeaders(),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -171,7 +257,7 @@ export async function deleteServerBackup(
   const base = normalizeBaseUrl(customServerUrl);
   const res = await fetch(`${base}/api/sync/backups/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    headers: {Accept: 'application/json'},
+    headers: buildSyncHeaders(),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -185,7 +271,7 @@ export async function fetchServerExportPayload(
   const base = normalizeBaseUrl(customServerUrl);
   const res = await fetch(`${base}/api/sync/export`, {
     method: 'GET',
-    headers: {Accept: 'application/json'},
+    headers: buildSyncHeaders(),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -213,7 +299,7 @@ export async function fetchServerExportPayload(
       autoCurateEnabled: false,
       autoCurateIntervalHours: 24,
       lastAutoCurateAt: null,
-      preferredMode: 'RANDOM' as KnowledgeBackupPayload['meta']['preferredMode'],
+      preferredMode: QuizSelectionMode.Random,
       deviceId: typeof data.serverNodeId === 'string' ? data.serverNodeId : 'server-node',
       networkSyncUrl: base,
       autoNetworkSync: false,
@@ -222,4 +308,3 @@ export async function fetchServerExportPayload(
     questions,
   };
 }
-

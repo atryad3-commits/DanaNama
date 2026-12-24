@@ -21,11 +21,12 @@ import {
 import {
   DifficultyLevel,
   KnowledgeQuestion,
+  ProfileAnswerHistoryEntry,
   QuestionCategory,
   QuestionOrigin,
   UserKnowledgeMeta,
 } from '../types/knowledge';
-import {computeKnowledgeAnalytics} from '../utils/analytics';
+import {buildProfileQuestionStatsMap, computeKnowledgeAnalytics} from '../utils/analytics';
 import {DuplicateGroup, scanDuplicateGroups} from '../utils/deduplication';
 import {
   DIFFICULTY_LEVELS,
@@ -46,6 +47,7 @@ import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 interface CatalogViewProps {
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
+  profileHistory?: ProfileAnswerHistoryEntry[];
   onStartFilteredQuiz: (categories: QuestionCategory[], difficulty: DifficultyLevel | 'ALL') => void;
   onPracticeSingleQuestion: (question: KnowledgeQuestion) => void;
   onCorrectQuestion: (updated: KnowledgeQuestion, recalculatePastAnswers: boolean) => Promise<void>;
@@ -66,6 +68,7 @@ const ORIGIN_LABEL: Record<QuestionOrigin, string> = {
 export const CatalogView: React.FC<CatalogViewProps> = ({
   questions,
   meta,
+  profileHistory,
   onStartFilteredQuiz,
   onPracticeSingleQuestion,
   onCorrectQuestion,
@@ -224,10 +227,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   };
 
   const analytics = useMemo(
-    () => computeKnowledgeAnalytics(questions, meta),
-    [questions, meta]
+    () => computeKnowledgeAnalytics(questions, meta, profileHistory),
+    [questions, meta, profileHistory]
   );
   const maxDayTotal = Math.max(1, ...analytics.last7Days.map((d) => d.total));
+
+  const profileStatsMap = useMemo(
+    () => (profileHistory ? buildProfileQuestionStatsMap(profileHistory) : null),
+    [profileHistory]
+  );
 
   // Single O(N) pass for all 16 categories and 10 difficulty tiers (prevents 26 full scans on 11k+ banks)
   const {categorySummaries, difficultySummaries} = useMemo(() => {
@@ -249,12 +257,22 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
     for (let i = 0; i < questions.length; i += 1) {
       const q = questions[i];
-      const historyLen = q.answerHistory.length;
+      let historyLen = 0;
       let correctCount = 0;
-      for (let j = 0; j < historyLen; j += 1) {
-        if (q.answerHistory[j].isCorrect) correctCount += 1;
+      let isUnseen = 0;
+
+      if (profileStatsMap) {
+        const ps = profileStatsMap.get(q.id);
+        historyLen = ps?.totalAns ?? 0;
+        correctCount = ps?.correctAns ?? 0;
+        isUnseen = historyLen === 0 ? 1 : 0;
+      } else {
+        historyLen = q.answerHistory.length;
+        for (let j = 0; j < historyLen; j += 1) {
+          if (q.answerHistory[j].isCorrect) correctCount += 1;
+        }
+        isUnseen = q.shownCount === 0 ? 1 : 0;
       }
-      const isUnseen = q.shownCount === 0 ? 1 : 0;
 
       const cBucket = catAcc.get(q.category);
       if (cBucket) {
@@ -1297,26 +1315,32 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
 
             <div className="mt-5 pt-4 border-t border-[var(--border-hairline)]">
-              <h4 className="text-xs font-semibold text-[var(--text-primary)] mb-2">
-                تاریخچه پاسخ‌های شما ({formatPersianNumber(inspectingQuestion.answerHistory.length)})
-              </h4>
-              {inspectingQuestion.answerHistory.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                  تاکنون پاسخی برای این سوال ثبت نشده است.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {inspectingQuestion.answerHistory.map((h) => (
-                    <div
-                      key={h.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 py-2 text-xs"
-                    >
-                      <span className="text-[var(--text-secondary)]">
-                        انتخاب:{' '}
-                        <strong className="text-[var(--text-primary)]">
-                          {inspectingQuestion.options[h.selectedIndex] ?? '—'}
-                        </strong>
-                      </span>
+              {(() => {
+                const modalHistory = profileHistory
+                  ? profileHistory.filter((h) => h.questionId === inspectingQuestion.id)
+                  : inspectingQuestion.answerHistory;
+                return (
+                  <>
+                    <h4 className="text-xs font-semibold text-[var(--text-primary)] mb-2">
+                      تاریخچه پاسخ‌های شما ({formatPersianNumber(modalHistory.length)})
+                    </h4>
+                    {modalHistory.length === 0 ? (
+                      <p className="text-xs text-[var(--text-muted)]">
+                        تاکنون پاسخی از این پروفایل برای این سوال ثبت نشده است.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {modalHistory.map((h) => (
+                          <div
+                            key={h.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 py-2 text-xs"
+                          >
+                            <span className="text-[var(--text-secondary)]">
+                              انتخاب:{' '}
+                              <strong className="text-[var(--text-primary)]">
+                                {inspectingQuestion.options[h.selectedIndex] ?? '—'}
+                              </strong>
+                            </span>
                       <div className="flex items-center gap-3 tabular-nums">
                         <span className="text-[var(--text-muted)]">
                           {formatPersianDate(h.answeredAt)}
@@ -1335,8 +1359,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       </div>
                     </div>
                   ))}
-                </div>
-              )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="mt-6 pt-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">

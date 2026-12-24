@@ -160,6 +160,9 @@ export interface KnowledgeBackupPayload {
   checksum?: string;
   meta: UserKnowledgeMeta;
   questions: KnowledgeQuestion[];
+  profiles?: LocalUserProfile[];
+  profileHistory?: ProfileAnswerHistoryEntry[];
+  examSessions?: ExamSessionRecord[];
 }
 
 export interface LocalBackupSnapshot {
@@ -273,3 +276,87 @@ export interface UpdateProfileInput {
   newPin?: string | null; // undefined = keep, null or '' = remove, non-empty = set/change
 }
 
+export type ExamModeType =
+  | 'timed-standard'
+  | 'speed-blitz'
+  | 'survival'
+  | 'formal-negative'
+  | 'adaptive-ladder'
+  | 'weakness-review'
+  | 'custom';
+
+export type ExamTimingMode = 'total' | 'per-question' | 'untimed';
+
+export type ExamFeedbackMode = 'instant' | 'end';
+
+export type ExamCompletionReason = 'completed' | 'timeout' | 'out-of-lives' | 'ended-early';
+
+export interface ExamConfig {
+  mode: ExamModeType;
+  title: string;
+  questionCount: number;
+  categories: QuestionCategory[];
+  minDifficulty: number; // 1..10
+  maxDifficulty: number; // 1..10
+  timingMode: ExamTimingMode;
+  totalDurationSec: number; // used when timingMode === 'total'
+  perQuestionSec: number; // used when timingMode === 'per-question'
+  negativeMarking: boolean; // standard 3 wrong = -1 right (1/3 penalty)
+  lives: number; // used when mode === 'survival'
+  feedbackMode: ExamFeedbackMode;
+  allowSkipAndReturn: boolean;
+  shuffleOptions: boolean;
+  sourceQuestionIds?: string[]; // optional fixed pool (e.g. retry wrong questions)
+}
+
+export interface ExamItemResult {
+  questionId: string;
+  questionCode: string;
+  questionText: string;
+  category: QuestionCategory;
+  difficulty: DifficultyLevel;
+  options: [string, string, string, string];
+  correctIndex: number;
+  selectedIndex: number | null; // null = blank / skipped / timed out
+  isCorrect: boolean;
+  isFlagged: boolean;
+  timedOut: boolean;
+  pointsEarned: number;
+  timeSpentSec: number;
+  explanation: string;
+}
+
+export interface ExamSessionRecord {
+  id: string;
+  profileId: string;
+  mode: ExamModeType;
+  title: string;
+  startedAt: string;
+  completedAt: string;
+  completionReason: ExamCompletionReason;
+  configSnapshot: {
+    questionCount: number;
+    timingMode: ExamTimingMode;
+    totalDurationSec: number;
+    perQuestionSec: number;
+    negativeMarking: boolean;
+    lives: number;
+    feedbackMode: ExamFeedbackMode;
+    minDifficulty: number;
+    maxDifficulty: number;
+    categories: QuestionCategory[];
+  };
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  wrongCount: number;
+  blankCount: number;
+  flaggedCount: number;
+  rawAccuracyPercent: number; // correct / total * 100
+  netPercent: number; // negative-adjusted percentage (clamped -33.33..100)
+  totalPointsEarned: number;
+  elapsedSec: number;
+  livesRemaining?: number;
+  peakDifficultyLevel?: number;
+  items: ExamItemResult[];
+}

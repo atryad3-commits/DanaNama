@@ -32,11 +32,12 @@ import {
   AnswerRecord,
   DifficultyLevel,
   KnowledgeQuestion,
+  ProfileAnswerHistoryEntry,
   QuestionCategory,
   QuizSelectionMode,
   UserKnowledgeMeta,
 } from '../types/knowledge';
-import {computeKnowledgeAnalytics} from '../utils/analytics';
+import {buildProfileQuestionStatsMap, computeKnowledgeAnalytics} from '../utils/analytics';
 import {
   DIFFICULTY_LEVELS,
   getDifficultyMeta,
@@ -62,6 +63,7 @@ import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 interface QuizStageProps {
   questions: KnowledgeQuestion[];
   meta: UserKnowledgeMeta;
+  profileHistory?: ProfileAnswerHistoryEntry[];
   currentQuestion: KnowledgeQuestion | null;
   presentationNonce: number;
   selectedCategories: QuestionCategory[];
@@ -96,6 +98,7 @@ const OPTION_LABELS = ['۱', '۲', '۳', '۴'];
 export const QuizStage: React.FC<QuizStageProps> = ({
   questions,
   meta,
+  profileHistory,
   currentQuestion,
   presentationNonce,
   selectedCategories,
@@ -310,23 +313,50 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   });
 
   const analytics = useMemo(
-    () => computeKnowledgeAnalytics(questions, meta),
-    [questions, meta]
+    () => computeKnowledgeAnalytics(questions, meta, profileHistory),
+    [questions, meta, profileHistory]
   );
 
   const accuracy =
     meta.totalAnswered > 0 ? Math.round((meta.totalCorrect / meta.totalAnswered) * 100) : 0;
 
-  const unseenCount = useMemo(
-    () => questions.reduce((acc, q) => acc + (q.shownCount === 0 ? 1 : 0), 0),
-    [questions]
+  const profileStatsMap = useMemo(
+    () => (profileHistory ? buildProfileQuestionStatsMap(profileHistory) : null),
+    [profileHistory]
   );
 
-  const priorHistory = currentQuestion
-    ? latestResult
+  const unseenCount = useMemo(
+    () =>
+      questions.reduce(
+        (acc, q) =>
+          acc + ((profileStatsMap ? (profileStatsMap.get(q.id)?.totalAns ?? 0) : q.shownCount) === 0 ? 1 : 0),
+        0
+      ),
+    [questions, profileStatsMap]
+  );
+
+  const priorHistory = useMemo<AnswerRecord[]>(() => {
+    if (!currentQuestion) return [];
+    if (profileHistory) {
+      const rows = profileHistory
+        .filter((h) => h.questionId === currentQuestion.id)
+        .map<AnswerRecord>((h) => ({
+          id: h.id,
+          answeredAt: h.answeredAt,
+          selectedIndex: h.selectedIndex,
+          correctIndex: h.correctIndex,
+          isCorrect: h.isCorrect,
+          pointsEarned: h.pointsEarned,
+        }));
+      if (latestResult) {
+        return rows.filter((h) => h.answeredAt !== latestResult.answeredAt);
+      }
+      return rows;
+    }
+    return latestResult
       ? currentQuestion.answerHistory.filter((h) => h.id !== latestResult.id)
-      : currentQuestion.answerHistory
-    : [];
+      : currentQuestion.answerHistory;
+  }, [currentQuestion, profileHistory, latestResult]);
 
   const safeSourceUrl = currentQuestion ? sanitizeHttpUrl(currentQuestion.sourceUrl) : undefined;
 

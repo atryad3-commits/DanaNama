@@ -2,6 +2,7 @@ import React, {useDeferredValue, useEffect, useMemo, useRef, useState} from 'rea
 import {
   ArrowLeft,
   BookOpen,
+  Clock,
   FolderOpen,
   Globe,
   LogOut,
@@ -21,6 +22,7 @@ import {getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber} from '../utils/importExport';
 import {
   buildQuestionSearchIndex,
+  type IndexedQuestionSearchEntry,
   SEARCH_FIELD_LABELS,
   searchQuestionsInIndex,
 } from '../utils/questionSearch';
@@ -29,11 +31,14 @@ import {QuestionCodeBadge} from './QuestionCodeBadge';
 
 interface CommandPaletteModalProps {
   questions: KnowledgeQuestion[];
+  sharedSearchIndex?: IndexedQuestionSearchEntry[];
   theme: AppTheme;
   activeProfileName?: string;
   onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
-  onNavigateView: (view: 'quiz' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile') => void;
+  onNavigateView: (
+    view: 'quiz' | 'exams' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile'
+  ) => void;
   onLogout?: () => void;
   onStartFilteredQuiz: (
     categories: QuestionCategory[],
@@ -46,6 +51,7 @@ interface CommandPaletteModalProps {
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   questions,
+  sharedSearchIndex,
   theme,
   activeProfileName,
   onChangeTheme,
@@ -81,7 +87,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return all.filter((c) => c.toLowerCase().includes(trimmed));
   }, [trimmed]);
 
-  const searchIndex = useMemo(() => buildQuestionSearchIndex(questions), [questions]);
+  const localIndex = useMemo(
+    () => (sharedSearchIndex ? [] : buildQuestionSearchIndex(questions)),
+    [questions, sharedSearchIndex]
+  );
+  const searchIndex = sharedSearchIndex ?? localIndex;
 
   const matchingItems = useMemo(() => {
     if (!trimmedRaw) {
@@ -186,6 +196,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               >
                 <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>آزمون تصادفی</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateView('exams');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <Clock className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>آزمون‌های زمان‌دار</span>
               </button>
               <button
                 type="button"

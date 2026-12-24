@@ -5,6 +5,7 @@ import {
   CreateProfileInput,
   CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
+  ExamSessionRecord,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
   LocalBackupSnapshot,
@@ -24,6 +25,7 @@ import {
   hasDuplicateInternalOptions,
   normalizeQuestionHash as sharedNormalizeQuestionHash,
 } from '../utils/deduplication';
+import {type ProfileQuestionStats} from '../utils/analytics';
 import {
   calculateDifficultyAnswerPoints,
   getDifficultyMeta,
@@ -54,12 +56,13 @@ import {
 } from '../utils/random';
 
 const DB_NAME = 'dananama_knowledge_db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_QUESTIONS = 'questions';
 const STORE_META = 'meta';
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_PROFILES = 'profiles';
 const STORE_PROFILE_HISTORY = 'profileHistory';
+const STORE_EXAM_SESSIONS = 'examSessions';
 const MAX_LOCAL_SNAPSHOTS = 6;
 
 function generateId(prefix = 'q'): string {
@@ -159,6 +162,13 @@ function openDatabase(): Promise<IDBDatabase> {
         hStore.createIndex('profileId', 'profileId', {unique: false});
         hStore.createIndex('answeredAt', 'answeredAt', {unique: false});
         hStore.createIndex('questionId', 'questionId', {unique: false});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_EXAM_SESSIONS)) {
+        const eStore = db.createObjectStore(STORE_EXAM_SESSIONS, {keyPath: 'id'});
+        eStore.createIndex('profileId', 'profileId', {unique: false});
+        eStore.createIndex('completedAt', 'completedAt', {unique: false});
+        eStore.createIndex('mode', 'mode', {unique: false});
       }
     };
 
@@ -1132,6 +1142,7 @@ export function selectNextQuestion(
     mode: QuizSelectionMode;
     excludeId?: string | null;
     recentIds?: readonly string[];
+    profileStatsMap?: ReadonlyMap<string, ProfileQuestionStats>;
   }
 ): {question: KnowledgeQuestion | null; fallbackReason?: string} {
   const selectedCategorySet =
@@ -1158,8 +1169,14 @@ export function selectNextQuestion(
     pool = pool.filter((q) => q.id !== options.excludeId);
   }
 
+  const pMap = options.profileStatsMap;
+
   if (options.mode === QuizSelectionMode.ReviewMistakes) {
     const mistaken = pool.filter((q) => {
+      if (pMap) {
+        const ps = pMap.get(q.id);
+        return Boolean(ps && ps.lastIsCorrect === false);
+      }
       if (q.answerHistory.length === 0) return false;
       const latest = q.answerHistory[0];
       return !latest.isCorrect;
@@ -1178,18 +1195,39 @@ export function selectNextQuestion(
   if (options.mode === QuizSelectionMode.SmartReview) {
     const nowMs = Date.now();
     const scored = cryptoShuffle(pool).map((q) => {
-      const history = q.answerHistory || [];
-      const lastAns = history[0];
-      const totalAns = history.length;
-      const correctAns = history.filter((a) => a.isCorrect).length;
+      let totalAns: number;
+      let correctAns: number;
+      let lastIsCorrect: boolean | null;
+      let lastTimestampIso: string | null;
+      let effectiveShown: number;
+
+      if (pMap) {
+        const ps = pMap.get(q.id);
+        totalAns = ps?.totalAns ?? 0;
+        correctAns = ps?.correctAns ?? 0;
+        lastIsCorrect = ps?.lastIsCorrect ?? null;
+        lastTimestampIso = ps?.lastAnsweredAt ?? null;
+        effectiveShown = totalAns;
+      } else {
+        const history = q.answerHistory || [];
+        totalAns = history.length;
+        correctAns = 0;
+        for (let i = 0; i < history.length; i += 1) {
+          if (history[i].isCorrect) correctAns += 1;
+        }
+        lastIsCorrect = history[0] ? history[0].isCorrect : null;
+        lastTimestampIso = q.lastShownAt;
+        effectiveShown = q.shownCount;
+      }
+
       const errorRate = totalAns > 0 ? 1 - correctAns / totalAns : 0.45;
-      const daysSinceShown = q.lastShownAt
-        ? Math.max(0, (nowMs - Date.parse(q.lastShownAt)) / (1000 * 60 * 60 * 24))
+      const daysSinceShown = lastTimestampIso
+        ? Math.max(0, (nowMs - Date.parse(lastTimestampIso)) / (1000 * 60 * 60 * 24))
         : 14;
       let priority = errorRate * 55 + Math.min(30, daysSinceShown * 3.5);
-      if (q.shownCount === 0) priority += 25;
-      if (lastAns && !lastAns.isCorrect) priority += 35;
-      if (lastAns && lastAns.isCorrect && daysSinceShown < 0.25) priority -= 25;
+      if (effectiveShown === 0) priority += 25;
+      if (lastIsCorrect === false) priority += 35;
+      if (lastIsCorrect === true && daysSinceShown < 0.25) priority -= 25;
       return {q, priority};
     });
     scored.sort((a, b) => b.priority - a.priority);
@@ -1201,14 +1239,20 @@ export function selectNextQuestion(
   }
 
   if (options.mode === QuizSelectionMode.UnseenFirst) {
-    const unseen = pool.filter((q) => q.shownCount === 0);
+    const getCount = (q: KnowledgeQuestion) => (pMap ? pMap.get(q.id)?.totalAns ?? 0 : q.shownCount);
+    const unseen = pool.filter((q) => getCount(q) === 0);
     if (unseen.length > 0) {
       return {
         question: pickCryptographicRandom(unseen, options.excludeId, options.recentIds),
       };
     }
-    const minShown = Math.min(...pool.map((q) => q.shownCount));
-    const leastShown = pool.filter((q) => q.shownCount === minShown);
+    // Safe O(N) loop avoids call-stack RangeError on 100k+ question banks
+    let minShown = Infinity;
+    for (let i = 0; i < pool.length; i += 1) {
+      const c = getCount(pool[i]);
+      if (c < minShown) minShown = c;
+    }
+    const leastShown = pool.filter((q) => getCount(q) === minShown);
     return {
       question: pickCryptographicRandom(leastShown, options.excludeId, options.recentIds),
     };
@@ -1219,12 +1263,35 @@ export function selectNextQuestion(
   };
 }
 
+export async function listAllProfileHistories(): Promise<ProfileAnswerHistoryEntry[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILE_HISTORY, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_PROFILE_HISTORY).getAll()
+  )) as ProfileAnswerHistoryEntry[];
+  await txDone(tx);
+  return rows;
+}
+
+export async function listAllExamSessions(): Promise<ExamSessionRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_EXAM_SESSIONS, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_EXAM_SESSIONS).getAll()
+  )) as ExamSessionRecord[];
+  await txDone(tx);
+  return rows.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+}
+
 export async function exportFullBackup(
   source: 'client' | 'snapshot' = 'client'
 ): Promise<KnowledgeBackupPayload> {
-  const [questions, meta] = await Promise.all([
+  const [questions, meta, profiles, profileHistory, examSessions] = await Promise.all([
     getAllQuestionsIncludingDeleted(),
     getMetaStats(),
+    listProfiles(),
+    listAllProfileHistories(),
+    listAllExamSessions(),
   ]);
   const checksum = computeBackupChecksum(questions, CURRENT_SCHEMA_VERSION);
   return {
@@ -1236,6 +1303,9 @@ export async function exportFullBackup(
     checksum,
     meta,
     questions,
+    profiles,
+    profileHistory,
+    examSessions,
   };
 }
 
@@ -1332,7 +1402,16 @@ export async function restoreFromBackup(
 
   const db = await openDatabase();
   const deviceId = getOrCreatePersistentDeviceId();
-  const tx = db.transaction([STORE_QUESTIONS, STORE_META], 'readwrite');
+  const hasProfileBackup = Array.isArray(payload.profiles) && payload.profiles.length > 0;
+  const hasExamBackup = Array.isArray(payload.examSessions);
+  const txStores = [STORE_QUESTIONS, STORE_META];
+  if (hasProfileBackup) {
+    txStores.push(STORE_PROFILES, STORE_PROFILE_HISTORY);
+  }
+  if (hasExamBackup) {
+    txStores.push(STORE_EXAM_SESSIONS);
+  }
+  const tx = db.transaction(txStores, 'readwrite');
   const qStore = tx.objectStore(STORE_QUESTIONS);
   const mStore = tx.objectStore(STORE_META);
 
@@ -1424,6 +1503,82 @@ export async function restoreFromBackup(
       nextQuestionNumber: nextSeq,
       deviceId,
     });
+  }
+
+  if (hasProfileBackup && Array.isArray(payload.profiles)) {
+    const pStore = tx.objectStore(STORE_PROFILES);
+    const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+    if (strategy === 'replace') {
+      await reqToPromise(pStore.clear());
+      await reqToPromise(hStore.clear());
+      const usedNames = new Set<string>();
+      for (const p of payload.profiles) {
+        if (!p || !p.id || !p.displayName) continue;
+        const baseName = normalizeUsername(p.username) || 'user';
+        const safeUsername = usedNames.has(baseName)
+          ? buildDefaultUsername(baseName, usedNames)
+          : baseName;
+        usedNames.add(safeUsername);
+        pStore.put({
+          ...p,
+          username: safeUsername,
+        });
+      }
+      if (Array.isArray(payload.profileHistory)) {
+        for (const h of payload.profileHistory) {
+          if (h && h.id && h.profileId && h.questionId) {
+            hStore.put(h);
+          }
+        }
+      }
+    } else {
+      const existingProfiles = (await reqToPromise(pStore.getAll())) as LocalUserProfile[];
+      const byId = new Map<string, LocalUserProfile>(existingProfiles.map((p) => [p.id, p]));
+      const usedUsernames = new Set(existingProfiles.map((p) => p.username.toLowerCase()));
+      for (const p of payload.profiles) {
+        if (!p || !p.id || !p.displayName) continue;
+        if (byId.has(p.id)) {
+          const cur = byId.get(p.id)!;
+          const keepIncoming = (p.lastActiveAt || '') > (cur.lastActiveAt || '');
+          if (keepIncoming) {
+            pStore.put({
+              ...cur,
+              ...p,
+              username: cur.username, // Preserve local unique username on merge
+            });
+          }
+        } else {
+          const clean = normalizeUsername(p.username) || 'user';
+          const safeUsername = usedUsernames.has(clean)
+            ? buildDefaultUsername(clean, usedUsernames)
+            : clean;
+          usedUsernames.add(safeUsername);
+          pStore.put({
+            ...p,
+            username: safeUsername,
+          });
+        }
+      }
+      if (Array.isArray(payload.profileHistory)) {
+        for (const h of payload.profileHistory) {
+          if (h && h.id && h.profileId && h.questionId) {
+            hStore.put(h);
+          }
+        }
+      }
+    }
+  }
+
+  if (hasExamBackup && Array.isArray(payload.examSessions)) {
+    const eStore = tx.objectStore(STORE_EXAM_SESSIONS);
+    if (strategy === 'replace' && hasProfileBackup) {
+      await reqToPromise(eStore.clear());
+    }
+    for (const s of payload.examSessions) {
+      if (s && s.id && s.profileId && Array.isArray(s.items)) {
+        eStore.put(s);
+      }
+    }
   }
 
   await txDone(tx);
@@ -1865,13 +2020,23 @@ export async function clearProfileHistory(
   }
 
   const db = await openDatabase();
-  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY], 'readwrite');
+  const tx = db.transaction(
+    [STORE_PROFILES, STORE_PROFILE_HISTORY, STORE_EXAM_SESSIONS],
+    'readwrite'
+  );
   const pStore = tx.objectStore(STORE_PROFILES);
   const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+  const eStore = tx.objectStore(STORE_EXAM_SESSIONS);
 
-  const keys = (await reqToPromise(hStore.index('profileId').getAllKeys(profileId))) as IDBValidKey[];
+  const [keys, examKeys] = await Promise.all([
+    reqToPromise(hStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
+    reqToPromise(eStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
+  ]);
   for (const key of keys) {
     hStore.delete(key);
+  }
+  for (const key of examKeys) {
+    eStore.delete(key);
   }
 
   const currentInTx = ((await reqToPromise(pStore.get(profileId))) as LocalUserProfile | undefined) ?? existing;
@@ -1901,16 +2066,111 @@ export async function deleteProfile(profileId: string, currentPin?: string): Pro
   }
 
   const db = await openDatabase();
-  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY], 'readwrite');
+  const tx = db.transaction(
+    [STORE_PROFILES, STORE_PROFILE_HISTORY, STORE_EXAM_SESSIONS],
+    'readwrite'
+  );
   const pStore = tx.objectStore(STORE_PROFILES);
   const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+  const eStore = tx.objectStore(STORE_EXAM_SESSIONS);
 
-  const keys = (await reqToPromise(hStore.index('profileId').getAllKeys(profileId))) as IDBValidKey[];
+  const [keys, examKeys] = await Promise.all([
+    reqToPromise(hStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
+    reqToPromise(eStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
+  ]);
   for (const key of keys) {
     hStore.delete(key);
   }
+  for (const key of examKeys) {
+    eStore.delete(key);
+  }
   pStore.delete(profileId);
   await txDone(tx);
+}
+
+export async function saveExamSession(session: ExamSessionRecord): Promise<ExamSessionRecord> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_EXAM_SESSIONS, 'readwrite');
+  tx.objectStore(STORE_EXAM_SESSIONS).put(session);
+  await txDone(tx);
+  return session;
+}
+
+export async function listExamSessionsByProfile(profileId: string): Promise<ExamSessionRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_EXAM_SESSIONS, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_EXAM_SESSIONS).index('profileId').getAll(profileId)
+  )) as ExamSessionRecord[];
+  await txDone(tx);
+  return rows.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+}
+
+export async function deleteExamSession(sessionId: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_EXAM_SESSIONS, 'readwrite');
+  tx.objectStore(STORE_EXAM_SESSIONS).delete(sessionId);
+  await txDone(tx);
+}
+
+export async function pruneOrphanedProfileHistory(
+  profileId: string
+): Promise<{profile: LocalUserProfile; removedCount: number}> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY, STORE_QUESTIONS], 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+  const qStore = tx.objectStore(STORE_QUESTIONS);
+
+  const profile = (await reqToPromise(pStore.get(profileId))) as LocalUserProfile | undefined;
+  if (!profile) {
+    await txDone(tx);
+    throw new Error('پروفایل مورد نظر یافت نشد.');
+  }
+
+  const [allQuestions, rows] = await Promise.all([
+    reqToPromise(qStore.getAll()) as Promise<KnowledgeQuestion[]>,
+    reqToPromise(hStore.index('profileId').getAll(profileId)) as Promise<ProfileAnswerHistoryEntry[]>,
+  ]);
+
+  const activeIds = new Set<string>();
+  for (const q of allQuestions) {
+    if (!q.deletedAt) activeIds.add(q.id);
+  }
+
+  let removedCount = 0;
+  let keptTotal = 0;
+  let keptCorrect = 0;
+  let keptScore = 0;
+
+  for (const row of rows) {
+    if (!activeIds.has(row.questionId)) {
+      hStore.delete(row.id);
+      removedCount += 1;
+    } else {
+      keptTotal += 1;
+      if (row.isCorrect) keptCorrect += 1;
+      keptScore += row.pointsEarned || 0;
+    }
+  }
+
+  const updatedProfile: LocalUserProfile =
+    removedCount > 0
+      ? {
+          ...profile,
+          totalAnswered: keptTotal,
+          totalCorrect: keptCorrect,
+          totalScore: keptScore,
+          lastActiveAt: new Date().toISOString(),
+        }
+      : profile;
+
+  if (removedCount > 0) {
+    pStore.put(updatedProfile);
+  }
+
+  await txDone(tx);
+  return {profile: updatedProfile, removedCount};
 }
 
 export const indexedDbRepository: IKnowledgeRepository = {

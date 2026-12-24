@@ -157,7 +157,7 @@ service cloud.firestore {
           'questionText', 'options', 'correctIndex', 'explanation',
           'sourceName', 'sourceUrl', 'curatedBy', 'difficulty', 'origin',
           'shownCount', 'answerCount', 'correctCount', 'wrongCount',
-          'lastShownAt', 'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption',
+          'lastShownAt', 'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption', 'chartJson',
           'revision', 'originDeviceId', 'deletedAt',
           'createdAt', 'updatedAt'
         ])
@@ -186,6 +186,7 @@ service cloud.firestore {
         && isOptionalString(data, 'formulaLatex', 1500)
         && isOptionalString(data, 'imageUrl', 1500)
         && isOptionalString(data, 'imageCaption', 500)
+        && isOptionalString(data, 'chartJson', 4000)
         && data.revision is int && data.revision >= 1 && data.revision <= 1000000
         && data.originDeviceId is string && data.originDeviceId.size() >= 1 && data.originDeviceId.size() <= 128
         && isOptionalString(data, 'deletedAt', 64)
@@ -387,12 +388,21 @@ service cloud.firestore {
                   'code', 'codeNumber', 'legacyCodes', 'hash', 'category',
                   'questionText', 'options', 'correctIndex', 'explanation',
                   'sourceName', 'sourceUrl', 'curatedBy', 'difficulty',
-                  'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption',
+                  'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption', 'chartJson',
                   'revision', 'originDeviceId', 'updatedAt'
                 ])
                 // Action: Soft delete / restore
                 || incoming().diff(existing()).affectedKeys().hasOnly([
                   'deletedAt', 'revision', 'updatedAt'
+                ])
+                // Action: Full verified-owner batch sync upsert (ownerId and createdAt remain immutable)
+                || incoming().diff(existing()).affectedKeys().hasOnly([
+                  'code', 'codeNumber', 'legacyCodes', 'hash', 'category',
+                  'questionText', 'options', 'correctIndex', 'explanation',
+                  'sourceName', 'sourceUrl', 'curatedBy', 'difficulty', 'origin',
+                  'shownCount', 'answerCount', 'correctCount', 'wrongCount',
+                  'lastShownAt', 'hasMedia', 'formulaLatex', 'imageUrl', 'imageCaption', 'chartJson',
+                  'revision', 'originDeviceId', 'deletedAt', 'updatedAt'
                 ])
               )
             )

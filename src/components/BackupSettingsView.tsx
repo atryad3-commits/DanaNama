@@ -24,11 +24,13 @@ import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {
   createServerBackup,
   deleteServerBackup,
+  downloadServerBackupAuthenticated,
   fetchServerExportPayload,
-  getServerBackupDownloadUrl,
+  getRuntimeSyncToken,
   httpSyncTransport,
   listServerBackups,
   restoreServerBackup,
+  setRuntimeSyncToken,
   SyncReport,
 } from '../storage/networkSync';
 import {
@@ -116,6 +118,7 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
 
   // Network sync & server backup state
   const [serverUrlInput, setServerUrlInput] = useState(meta.networkSyncUrl || '');
+  const [syncTokenInput, setSyncTokenInput] = useState(() => getRuntimeSyncToken());
   const [isSyncing, setIsSyncing] = useState(false);
   const [isPinging, setIsPinging] = useState(false);
   const [serverInfo, setServerInfo] = useState<SyncNodeInfo | null>(null);
@@ -389,10 +392,8 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   const handleLoadServerSnapshotIntoPreview = async (snap: ServerBackupSnapshotInfo) => {
     setServerBackupNotice(null);
     try {
-      const res = await fetch(getServerBackupDownloadUrl(snap.id, serverUrlInput));
-      if (!res.ok) throw new Error('دریافت فایل پشتیبان سرور ناموفق بود.');
-      const text = await res.text();
-      const parsed = parseImportedQuestionsText(text, `${snap.id}.json`);
+      const {filename, content} = await downloadServerBackupAuthenticated(snap.id, serverUrlInput);
+      const parsed = parseImportedQuestionsText(content, filename);
       if (!parsed.isBackupPayload || !parsed.backupPayload) {
         throw new Error('فرمت فایل پشتیبان سرور معتبر نیست.');
       }
@@ -401,6 +402,19 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
       setServerBackupNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'خطا در بارگذاری پیش‌نمایش پشتیبان سرور.',
+      });
+    }
+  };
+
+  const handleDownloadServerSnap = async (snap: ServerBackupSnapshotInfo) => {
+    setServerBackupNotice(null);
+    try {
+      const {filename, content} = await downloadServerBackupAuthenticated(snap.id, serverUrlInput);
+      downloadTextFile(filename, content, 'application/json;charset=utf-8');
+    } catch (err) {
+      setServerBackupNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'خطا در دانلود پشتیبان سرور.',
       });
     }
   };
@@ -567,6 +581,18 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
             <span className="font-mono text-[var(--text-primary)]">
               {pendingRestore.analysis.deviceId}
             </span>
+            {(pendingRestore.analysis.profileCount > 0 ||
+              pendingRestore.analysis.profileHistoryCount > 0 ||
+              pendingRestore.analysis.examSessionCount > 0) && (
+              <>
+                {' '}
+                · پروفایل‌ها: {formatPersianNumber(pendingRestore.analysis.profileCount)} · سوابق
+                پروفایل: {formatPersianNumber(pendingRestore.analysis.profileHistoryCount)}
+                {pendingRestore.analysis.examSessionCount > 0
+                  ? ` · کارنامه آزمون‌ها: ${formatPersianNumber(pendingRestore.analysis.examSessionCount)}`
+                  : ''}
+              </>
+            )}
           </p>
 
           {pendingRestore.analysis.warnings.length > 0 && (
@@ -729,6 +755,34 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
           </div>
         </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-6">
+            <label
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              htmlFor="sync-api-token"
+            >
+              توکن امنیتی شبکه (اختیاری — فقط در حافظه این نشست نگهداری می‌شود)
+            </label>
+            <input
+              id="sync-api-token"
+              type="password"
+              autoComplete="off"
+              dir="ltr"
+              value={syncTokenInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSyncTokenInput(next);
+                setRuntimeSyncToken(next);
+              }}
+              placeholder="در صورت تنظیم روی سرور وارد کنید"
+              className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 text-sm text-left text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+          <p className="md:col-span-6 text-[11px] leading-relaxed text-[var(--text-muted)] pb-2">
+            این کلید در حافظه مرورگر ذخیره دائمی نمی‌شود و با بستن صفحه پاک خواهد شد.
+          </p>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
           <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
             <input
@@ -779,6 +833,9 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
               {formatPersianNumber(syncReport.pulledInserted)} · ادغام‌شده:{' '}
               {formatPersianNumber(syncReport.pulledMerged)} · کل سوالات سرور:{' '}
               {formatPersianNumber(syncReport.serverTotalQuestions)}
+              {syncReport.chunksSent > 1
+                ? ` · بسته‌های ارسالی: ${formatPersianNumber(syncReport.chunksSent)}`
+                : ''}
             </span>
           </div>
         )}
@@ -1157,14 +1214,14 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
                     </button>
                   )}
 
-                  <a
-                    href={getServerBackupDownloadUrl(snap.id, serverUrlInput)}
-                    download={`${snap.id}.json`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadServerSnap(snap)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>دانلود</span>
-                  </a>
+                  </button>
 
                   <button
                     type="button"

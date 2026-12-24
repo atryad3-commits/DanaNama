@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import {randomInt} from 'node:crypto';
+import {randomInt, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'url';
 import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
 import {
@@ -1481,7 +1481,108 @@ async function runMultiMethodCuration(params: {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({limit: '8mb'}));
+
+  const createRateLimiter = (options: {
+    windowMs: number;
+    max: number;
+    message: string;
+  }) => {
+    const hits = new Map<string, {count: number; resetAt: number}>();
+    const maxTrackedKeys = 5000;
+    const cleanupTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [key, entry] of hits) {
+        if (entry.resetAt <= now) hits.delete(key);
+      }
+    }, Math.max(options.windowMs, 60_000));
+    cleanupTimer.unref?.();
+
+    return (
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.method === 'OPTIONS') {
+        next();
+        return;
+      }
+      const key = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 128);
+      const now = Date.now();
+      let entry = hits.get(key);
+      if (!entry || entry.resetAt <= now) {
+        if (hits.size >= maxTrackedKeys) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey) hits.delete(oldestKey);
+        }
+        entry = {count: 0, resetAt: now + options.windowMs};
+        hits.set(key, entry);
+      }
+      entry.count += 1;
+      res.setHeader('X-RateLimit-Limit', String(options.max));
+      res.setHeader('X-RateLimit-Remaining', String(Math.max(0, options.max - entry.count)));
+      if (entry.count > options.max) {
+        const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).json({error: options.message});
+        return;
+      }
+      next();
+    };
+  };
+
+  const allowedSyncOrigins = new Set(
+    (process.env.SYNC_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
+      .filter(Boolean)
+  );
+
+  const isAllowedSyncOrigin = (originHeader: string, req: express.Request): boolean => {
+    const normalized = originHeader.trim().replace(/\/+$/, '').toLowerCase();
+    if (!normalized) return false;
+    if (allowedSyncOrigins.has(normalized)) return true;
+    try {
+      const parsed = new URL(normalized);
+      const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const host = (forwardedHost || String(req.headers.host || '')).toLowerCase();
+      return Boolean(host && parsed.host.toLowerCase() === host);
+    } catch {
+      return false;
+    }
+  };
+
+  const configuredSyncToken = (process.env.SYNC_API_TOKEN || '').trim();
+  const verifySyncToken = (req: express.Request): boolean => {
+    if (!configuredSyncToken) return true;
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (!authHeader.toLowerCase().startsWith('bearer ')) return false;
+    const provided = authHeader.slice(7).trim();
+    const expectedBuf = Buffer.from(configuredSyncToken, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    if (expectedBuf.length !== providedBuf.length) return false;
+    return timingSafeEqual(expectedBuf, providedBuf);
+  };
+
+  const syncRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 120,
+    message: 'تعداد درخواست‌های همگام‌سازی بیش از حد مجاز است؛ چند لحظه بعد دوباره تلاش کنید.',
+  });
+  const curateRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 20,
+    message: 'تعداد درخواست‌های گردآوری سوال بیش از حد مجاز است؛ یک دقیقه صبر کنید.',
+  });
+  const analyzeRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    message: 'تعداد درخواست‌های بررسی و تحلیل سوال بیش از حد مجاز است؛ چند لحظه صبر کنید.',
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true, timestamp: new Date().toISOString()});
@@ -1489,11 +1590,30 @@ async function startServer() {
 
   // Network Synchronization API (supports LAN / multi-PC Windows clients)
   app.use('/api/sync', (req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
+    const originHeader = req.headers.origin;
+    if (typeof originHeader === 'string' && originHeader.trim()) {
+      if (isAllowedSyncOrigin(originHeader, req)) {
+        res.setHeader('Access-Control-Allow-Origin', originHeader.trim());
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept,Authorization');
+      } else if (req.method === 'OPTIONS') {
+        res.status(403).end();
+        return;
+      }
+    }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.use('/api/sync', syncRateLimiter);
+  app.use('/api/sync', (req, res, next) => {
+    if (!verifySyncToken(req)) {
+      res.status(401).json({
+        error: 'برای دسترسی به سرور همگام‌سازی شبکه، توکن امنیتی معتبر مورد نیاز است.',
+      });
       return;
     }
     next();
@@ -1609,7 +1729,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/questions/curate', async (req, res) => {
+  app.post('/api/questions/curate', curateRateLimiter, async (req, res) => {
     try {
       const body = req.body ?? {};
       const method = typeof body.method === 'string' ? body.method : 'auto-smart';
@@ -1657,7 +1777,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/questions/analyze', async (req, res) => {
+  app.post('/api/questions/analyze', analyzeRateLimiter, async (req, res) => {
     try {
       const body = req.body ?? {};
       const mode = body.mode === 'fact-check' ? 'fact-check' : 'explain';

@@ -929,6 +929,9 @@ export interface BackupPreviewAnalysis {
   newCount: number;
   mergeCount: number;
   conflictCodeCount: number;
+  profileCount: number;
+  profileHistoryCount: number;
+  examSessionCount: number;
   checksumStatus: 'valid' | 'mismatch' | 'missing';
   warnings: string[];
 }
@@ -1024,6 +1027,12 @@ export function analyzeBackupPayload(
     warnings.push('هیچ سوالی در این فایل پشتیبان وجود ندارد.');
   }
 
+  const profileCount = Array.isArray(payload.profiles) ? payload.profiles.length : 0;
+  const profileHistoryCount = Array.isArray(payload.profileHistory)
+    ? payload.profileHistory.length
+    : 0;
+  const examSessionCount = Array.isArray(payload.examSessions) ? payload.examSessions.length : 0;
+
   return {
     schemaVersion: payload.schemaVersion ?? 1,
     exportedAt: payload.exportedAt || '',
@@ -1037,6 +1046,9 @@ export function analyzeBackupPayload(
     newCount,
     mergeCount,
     conflictCodeCount,
+    profileCount,
+    profileHistoryCount,
+    examSessionCount,
     checksumStatus,
     warnings,
   };

@@ -15,6 +15,7 @@
   --bg-subtle-hover: #E0E8F2;
   --bg-input: #F8FAFC;
   --border-hairline: #DCE3EE;
+  --border-strong: #94A3B8;
   --header-bg: rgba(244, 247, 251, 0.92);
 
   --text-primary: #0F172A;
@@ -53,6 +54,7 @@ html[data-theme="paper"] {
   --bg-subtle-hover: #E5DDD0;
   --bg-input: #FAF7F0;
   --border-hairline: #E2DAD0;
+  --border-strong: #A8A29E;
   --header-bg: rgba(248, 244, 236, 0.92);
 
   --text-primary: #1C1917;
@@ -92,6 +94,7 @@ html[data-theme="dark"] {
   --bg-subtle-hover: #243352;
   --bg-input: #0F172A;
   --border-hairline: #263552;
+  --border-strong: #475569;
   --header-bg: rgba(11, 17, 32, 0.90);
 
   --text-primary: #F1F5F9;
