@@ -207,3 +207,69 @@ export interface SyncExchangeResponse {
     serverTotalQuestions: number;
   };
 }
+
+export const PROFILE_AVATAR_COLORS = [
+  '#0369A1', // ocean blue
+  '#0F766E', // deep teal
+  '#15803D', // forest green
+  '#B45309', // warm amber
+  '#B91C1C', // crimson
+  '#4338CA', // indigo
+  '#334155', // slate
+  '#9D174D', // berry
+] as const;
+
+export type ProfileAvatarColor = (typeof PROFILE_AVATAR_COLORS)[number];
+
+export interface LocalUserProfile {
+  id: string;
+  displayName: string;
+  username: string;
+  avatarColor: string;
+  pinHash: string | null;
+  pinSalt: string | null;
+  dailyGoal: number;
+  totalScore: number;
+  totalAnswered: number;
+  totalCorrect: number;
+  currentStreak: number;
+  bestStreak: number;
+  createdAt: string;
+  lastActiveAt: string;
+}
+
+export interface ProfileAnswerHistoryEntry {
+  id: string;
+  profileId: string;
+  questionId: string;
+  questionCode: string;
+  questionText: string;
+  category: QuestionCategory;
+  difficulty: DifficultyLevel;
+  selectedIndex: number;
+  selectedOptionText: string;
+  correctIndex: number;
+  correctOptionText: string;
+  isCorrect: boolean;
+  pointsEarned: number;
+  answeredAt: string;
+}
+
+export interface CreateProfileInput {
+  displayName: string;
+  username?: string;
+  avatarColor?: string;
+  dailyGoal?: number;
+  pin?: string;
+  importLegacyDeviceHistory?: boolean;
+}
+
+export interface UpdateProfileInput {
+  displayName?: string;
+  username?: string;
+  avatarColor?: string;
+  dailyGoal?: number;
+  currentPin?: string;
+  newPin?: string | null; // undefined = keep, null or '' = remove, non-empty = set/change
+}
+

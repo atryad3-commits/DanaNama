@@ -6,34 +6,57 @@ import {CatalogView} from './components/CatalogView';
 import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControls';
+import {ProfileGateView} from './components/ProfileGateView';
+import {ProfileView} from './components/ProfileView';
 import {QuizStage} from './components/QuizStage';
 import {QuestionEditorModal} from './components/QuestionEditorModal';
 import {SearchAndEditView} from './components/SearchAndEditView';
 import {useAppTheme} from './hooks/useTheme';
 import {
+  clearProfileHistory,
+  createProfile,
   DEFAULT_META,
+  deleteProfile,
   getAllQuestions,
+  getLegacyDeviceHistoryStats,
   getMetaStats,
+  getProfileHistory,
   indexedDbRepository,
+  LegacyDeviceHistoryStats,
+  listProfiles,
+  recordProfileAnswer,
   selectNextQuestion,
+  syncProfileHistoryOnQuestionCorrection,
+  touchProfileLastActive,
+  updateProfile,
+  verifyProfilePin,
 } from './db/indexedDb';
 import {runBidirectionalNetworkSync, SyncReport} from './storage/networkSync';
 import {
   AnswerRecord,
+  CreateProfileInput,
   CurationMethod,
   DifficultyLevel,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  LocalUserProfile,
   NewQuestionInput,
+  ProfileAnswerHistoryEntry,
   QuestionCategory,
   QuestionOrigin,
   QuizSelectionMode,
+  UpdateProfileInput,
   UserKnowledgeMeta,
 } from './types/knowledge';
 import {formatPersianNumber} from './utils/importExport';
+import {
+  getProfileInitials,
+  loadActiveProfileId,
+  saveActiveProfileId,
+} from './utils/profileSecurity';
 import {findQuestionByCode, parseQuestionCodeFromHash} from './utils/questionCode';
 
-type AppView = 'quiz' | 'search' | 'catalog' | 'curate' | 'backup';
+type AppView = 'quiz' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile';
 
 export default function App() {
   const {theme, setTheme} = useAppTheme();
@@ -58,6 +81,18 @@ export default function App() {
   const [searchSeedQuery, setSearchSeedQuery] = useState('');
   const [globalEditingQuestion, setGlobalEditingQuestion] = useState<KnowledgeQuestion | null>(null);
 
+  const [profiles, setProfiles] = useState<LocalUserProfile[]>([]);
+  const [activeProfile, setActiveProfile] = useState<LocalUserProfile | null>(null);
+  const [profileHistory, setProfileHistory] = useState<ProfileAnswerHistoryEntry[]>([]);
+  const [legacyStats, setLegacyStats] = useState<LegacyDeviceHistoryStats>({
+    totalAnswered: 0,
+    totalCorrect: 0,
+    totalScore: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    recordCount: 0,
+  });
+
   const hadNativeFullscreenRef = useRef(false);
   const autoCurateAttemptedRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
@@ -70,6 +105,7 @@ export default function App() {
 
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (!activeProfile) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((open) => !open);
@@ -77,7 +113,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, []);
+  }, [activeProfile]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -286,10 +322,32 @@ export default function App() {
       try {
         const {questions: initialQuestions, meta: initialMeta} =
           await indexedDbRepository.initialize();
+        const [initialProfiles, initialLegacy] = await Promise.all([
+          listProfiles(),
+          getLegacyDeviceHistoryStats(),
+        ]);
         if (cancelled) return;
         setQuestions(initialQuestions);
         setMeta(initialMeta);
+        setProfiles(initialProfiles);
+        setLegacyStats(initialLegacy);
         setSelectionMode(initialMeta.preferredMode ?? QuizSelectionMode.Random);
+
+        const savedProfileId = loadActiveProfileId();
+        const restoredProfile = savedProfileId
+          ? initialProfiles.find((p) => p.id === savedProfileId) ?? null
+          : null;
+        if (restoredProfile) {
+          const hist = await getProfileHistory(restoredProfile.id);
+          if (cancelled) return;
+          setActiveProfile(restoredProfile);
+          setProfileHistory(hist);
+        } else {
+          if (savedProfileId) saveActiveProfileId(null);
+          setActiveProfile(null);
+          setProfileHistory([]);
+        }
+
         const initialCode =
           typeof window !== 'undefined' ? parseQuestionCodeFromHash(window.location.hash) : null;
         const hashTarget = initialCode
@@ -391,6 +449,94 @@ export default function App() {
     [questions, currentQuestionId]
   );
 
+  const effectiveMeta = useMemo<UserKnowledgeMeta>(() => {
+    if (!activeProfile) return meta;
+    return {
+      ...meta,
+      totalScore: activeProfile.totalScore,
+      currentStreak: activeProfile.currentStreak,
+      bestStreak: activeProfile.bestStreak,
+      totalAnswered: activeProfile.totalAnswered,
+      totalCorrect: activeProfile.totalCorrect,
+      dailyGoal: activeProfile.dailyGoal,
+    };
+  }, [meta, activeProfile]);
+
+  const handleLoginProfile = async (profile: LocalUserProfile, pin?: string) => {
+    if (profile.pinHash) {
+      const ok = await verifyProfilePin(profile.id, pin ?? '');
+      if (!ok) {
+        throw new Error('رمز عبور واردشده نادرست است.');
+      }
+    }
+    const touched = (await touchProfileLastActive(profile.id)) ?? profile;
+    const hist = await getProfileHistory(profile.id);
+    saveActiveProfileId(profile.id);
+    setActiveProfile(touched);
+    setProfileHistory(hist);
+    setProfiles((prev) => {
+      const next = prev.map((p) => (p.id === touched.id ? touched : p));
+      return next.sort((a, b) =>
+        (b.lastActiveAt || b.createdAt).localeCompare(a.lastActiveAt || a.createdAt)
+      );
+    });
+    setActiveView('quiz');
+  };
+
+  const handleCreateProfile = async (input: CreateProfileInput): Promise<LocalUserProfile> => {
+    const created = await createProfile(input);
+    const hist = await getProfileHistory(created.id);
+    saveActiveProfileId(created.id);
+    setProfiles((prev) => [created, ...prev]);
+    setActiveProfile(created);
+    setProfileHistory(hist);
+    setActiveView('quiz');
+    return created;
+  };
+
+  const handleLogoutProfile = () => {
+    void exitFocusMode();
+    saveActiveProfileId(null);
+    setIsCommandPaletteOpen(false);
+    setGlobalEditingQuestion(null);
+    setActiveProfile(null);
+    setProfileHistory([]);
+    setActiveView('quiz');
+  };
+
+  const handleUpdateActiveProfile = async (patch: UpdateProfileInput) => {
+    if (!activeProfile) return;
+    const updated = await updateProfile(activeProfile.id, patch);
+    setActiveProfile(updated);
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    if (patch.dailyGoal !== undefined) {
+      const updatedMeta = await indexedDbRepository.updateMeta({dailyGoal: updated.dailyGoal});
+      setMeta(updatedMeta);
+    }
+  };
+
+  const handleClearActiveProfileHistory = async (currentPin?: string) => {
+    if (!activeProfile) return;
+    const reset = await clearProfileHistory(activeProfile.id, currentPin);
+    setActiveProfile(reset);
+    setProfileHistory([]);
+    setProfiles((prev) => prev.map((p) => (p.id === reset.id ? reset : p)));
+  };
+
+  const handleDeleteActiveProfile = async (currentPin?: string) => {
+    if (!activeProfile) return;
+    const targetId = activeProfile.id;
+    await deleteProfile(targetId, currentPin);
+    const refreshedProfiles = await listProfiles();
+    setProfiles(refreshedProfiles);
+    saveActiveProfileId(null);
+    setActiveProfile(null);
+    setProfileHistory([]);
+    setActiveView('quiz');
+    const updatedLegacy = await getLegacyDeviceHistoryStats();
+    setLegacyStats(updatedLegacy);
+  };
+
   const handleSelectAnswer = async (
     questionId: string,
     optionIndex: number
@@ -399,6 +545,26 @@ export default function App() {
     setQuestions((prev) => prev.map((q) => (q.id === res.question.id ? res.question : q)));
     setMeta(res.meta);
     scheduleAutoNetworkSync(res.meta.autoNetworkSync);
+
+    if (activeProfile) {
+      const profRes = await recordProfileAnswer(
+        activeProfile.id,
+        res.question,
+        optionIndex,
+        res.answerRecord.answeredAt
+      );
+      setActiveProfile(profRes.profile);
+      setProfiles((prev) =>
+        prev.map((p) => (p.id === profRes.profile.id ? profRes.profile : p))
+      );
+      setProfileHistory((prev) => [profRes.entry, ...prev]);
+      return {
+        ...res.answerRecord,
+        isCorrect: profRes.entry.isCorrect,
+        pointsEarned: profRes.entry.pointsEarned,
+      };
+    }
+
     return res.answerRecord;
   };
 
@@ -406,9 +572,26 @@ export default function App() {
     updated: KnowledgeQuestion,
     recalculatePastAnswers: boolean
   ) => {
+    const previous = questionsRef.current.find((q) => q.id === updated.id);
+    const oldDifficulty = previous?.difficulty ?? updated.difficulty;
     const res = await indexedDbRepository.correctQuestion(updated, recalculatePastAnswers);
     setQuestions((prev) => prev.map((q) => (q.id === res.question.id ? res.question : q)));
     setMeta(res.meta);
+
+    await syncProfileHistoryOnQuestionCorrection(
+      res.question,
+      oldDifficulty,
+      recalculatePastAnswers
+    );
+    const refreshedProfiles = await listProfiles();
+    setProfiles(refreshedProfiles);
+    if (activeProfile) {
+      const updatedActive = refreshedProfiles.find((p) => p.id === activeProfile.id) ?? activeProfile;
+      setActiveProfile(updatedActive);
+      const refreshedHist = await getProfileHistory(activeProfile.id);
+      setProfileHistory(refreshedHist);
+    }
+
     scheduleAutoNetworkSync(res.meta.autoNetworkSync);
   };
 
@@ -474,6 +657,11 @@ export default function App() {
     const safeGoal = Math.min(200, Math.max(1, Math.trunc(dailyGoal)));
     const updatedMeta = await indexedDbRepository.updateMeta({dailyGoal: safeGoal});
     setMeta(updatedMeta);
+    if (activeProfile) {
+      const updatedProfile = await updateProfile(activeProfile.id, {dailyGoal: safeGoal});
+      setActiveProfile(updatedProfile);
+      setProfiles((prev) => prev.map((p) => (p.id === updatedProfile.id ? updatedProfile : p)));
+    }
   };
 
   const handleStartFilteredQuiz = async (
@@ -612,6 +800,22 @@ export default function App() {
     );
   }
 
+  if (!activeProfile) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <ProfileGateView
+          profiles={profiles}
+          questionCount={questions.length}
+          legacyStats={legacyStats}
+          theme={theme}
+          onChangeTheme={setTheme}
+          onLoginProfile={handleLoginProfile}
+          onCreateProfile={handleCreateProfile}
+        />
+      </MotionConfig>
+    );
+  }
+
   const isQuizFocusActive = isFocusMode && activeView === 'quiz';
 
   return (
@@ -690,7 +894,29 @@ export default function App() {
               </button>
             </nav>
 
-            <div className="shrink-0">
+            <div className="shrink-0 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveView('profile')}
+                aria-label="پروفایل و سابقه شخصی"
+                title={`پروفایل: ${activeProfile.displayName}`}
+                className={`inline-flex items-center gap-2 rounded-lg border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'profile'
+                    ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <span
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 select-none"
+                  style={{backgroundColor: activeProfile.avatarColor}}
+                  aria-hidden="true"
+                >
+                  {getProfileInitials(activeProfile.displayName)}
+                </span>
+                <span className="hidden md:inline max-w-[110px] truncate">
+                  {activeProfile.displayName}
+                </span>
+              </button>
               <PWAInstallButton onInstalledFallbackClick={() => setActiveView('curate')} />
             </div>
           </div>
@@ -717,7 +943,7 @@ export default function App() {
         {activeView === 'quiz' && (
           <QuizStage
             questions={questions}
-            meta={meta}
+            meta={effectiveMeta}
             currentQuestion={currentQuestion}
             presentationNonce={presentationNonce}
             selectedCategories={selectedCategories}
@@ -756,7 +982,7 @@ export default function App() {
         {activeView === 'catalog' && (
           <CatalogView
             questions={questions}
-            meta={meta}
+            meta={effectiveMeta}
             onStartFilteredQuiz={handleStartFilteredQuiz}
             onPracticeSingleQuestion={handlePracticeSingleQuestion}
             onCorrectQuestion={handleCorrectQuestion}
@@ -767,7 +993,7 @@ export default function App() {
 
         {activeView === 'curate' && (
           <CuratorHub
-            meta={meta}
+            meta={effectiveMeta}
             questions={questions}
             totalQuestions={questions.length}
             onCurateFromWeb={runWebCuration}
@@ -792,6 +1018,20 @@ export default function App() {
             onToggleAutoSync={handleToggleAutoSync}
           />
         )}
+
+        {activeView === 'profile' && (
+          <ProfileView
+            profile={activeProfile}
+            history={profileHistory}
+            questions={questions}
+            onUpdateProfile={handleUpdateActiveProfile}
+            onClearHistory={handleClearActiveProfileHistory}
+            onDeleteProfile={handleDeleteActiveProfile}
+            onLogout={handleLogoutProfile}
+            onPracticeQuestion={handlePracticeSingleQuestion}
+            onNavigateQuiz={() => setActiveView('quiz')}
+          />
+        )}
       </main>
 
       {!isQuizFocusActive && (
@@ -809,9 +1049,11 @@ export default function App() {
         <CommandPaletteModal
           questions={questions}
           theme={theme}
+          activeProfileName={activeProfile.displayName}
           onChangeTheme={setTheme}
           onClose={() => setIsCommandPaletteOpen(false)}
           onNavigateView={(view) => setActiveView(view)}
+          onLogout={handleLogoutProfile}
           onStartFilteredQuiz={handleStartFilteredQuiz}
           onPracticeQuestion={handlePracticeSingleQuestion}
           onEditQuestion={(q) => setGlobalEditingQuestion(q)}

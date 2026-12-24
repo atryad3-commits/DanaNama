@@ -2,15 +2,19 @@ import {SEED_QUESTIONS} from '../data/seedQuestions';
 import {IKnowledgeRepository} from '../storage/storageAdapter';
 import {
   AnswerRecord,
+  CreateProfileInput,
   CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
   LocalBackupSnapshot,
+  LocalUserProfile,
   NewQuestionInput,
+  ProfileAnswerHistoryEntry,
   QuestionCategory,
   QuestionOrigin,
   QuizSelectionMode,
+  UpdateProfileInput,
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {
@@ -35,16 +39,27 @@ import {
   normalizeQuestionCode,
 } from '../utils/questionCode';
 import {
+  buildDefaultUsername,
+  clampDailyGoal,
+  createSaltedPinHash,
+  normalizeUsername,
+  sanitizeAvatarColor,
+  validateDisplayName,
+  verifySaltedPinHash,
+} from '../utils/profileSecurity';
+import {
   cryptoRandomInt,
   cryptoShuffle,
   shuffleOptionsWithCorrectIndex,
 } from '../utils/random';
 
 const DB_NAME = 'dananama_knowledge_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_QUESTIONS = 'questions';
 const STORE_META = 'meta';
 const STORE_SNAPSHOTS = 'snapshots';
+const STORE_PROFILES = 'profiles';
+const STORE_PROFILE_HISTORY = 'profileHistory';
 const MAX_LOCAL_SNAPSHOTS = 6;
 
 function generateId(prefix = 'q'): string {
@@ -132,6 +147,18 @@ function openDatabase(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
         db.createObjectStore(STORE_SNAPSHOTS, {keyPath: 'id'});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_PROFILES)) {
+        const pStore = db.createObjectStore(STORE_PROFILES, {keyPath: 'id'});
+        pStore.createIndex('username', 'username', {unique: true});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_PROFILE_HISTORY)) {
+        const hStore = db.createObjectStore(STORE_PROFILE_HISTORY, {keyPath: 'id'});
+        hStore.createIndex('profileId', 'profileId', {unique: false});
+        hStore.createIndex('answeredAt', 'answeredAt', {unique: false});
+        hStore.createIndex('questionId', 'questionId', {unique: false});
       }
     };
 
@@ -1402,6 +1429,488 @@ export async function restoreFromBackup(
   await txDone(tx);
   const finalList = await getAllQuestions();
   return {added, merged, total: finalList.length, safetySnapshotId};
+}
+
+// ---------------------------------------------------------------------------
+// Local Multi-User Profiles & Per-User Answer History (Shared Question Bank)
+// ---------------------------------------------------------------------------
+
+export interface LegacyDeviceHistoryStats {
+  totalAnswered: number;
+  totalCorrect: number;
+  totalScore: number;
+  currentStreak: number;
+  bestStreak: number;
+  recordCount: number;
+}
+
+export async function listProfiles(): Promise<LocalUserProfile[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILES, 'readonly');
+  const store = tx.objectStore(STORE_PROFILES);
+  const all = (await reqToPromise(store.getAll())) as LocalUserProfile[];
+  await txDone(tx);
+  return all.sort((a, b) => (b.lastActiveAt || b.createdAt).localeCompare(a.lastActiveAt || a.createdAt));
+}
+
+export async function getProfileById(profileId: string): Promise<LocalUserProfile | null> {
+  if (!profileId) return null;
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILES, 'readonly');
+  const store = tx.objectStore(STORE_PROFILES);
+  const profile = (await reqToPromise(store.get(profileId))) as LocalUserProfile | undefined;
+  await txDone(tx);
+  return profile ?? null;
+}
+
+export async function getLegacyDeviceHistoryStats(): Promise<LegacyDeviceHistoryStats> {
+  const [meta, questions] = await Promise.all([
+    getMetaStats(),
+    getAllQuestionsIncludingDeleted(),
+  ]);
+  let recordCount = 0;
+  for (const q of questions) {
+    recordCount += q.answerHistory?.length ?? 0;
+  }
+  return {
+    totalAnswered: Math.max(meta.totalAnswered || 0, recordCount),
+    totalCorrect: meta.totalCorrect || 0,
+    totalScore: meta.totalScore || 0,
+    currentStreak: meta.currentStreak || 0,
+    bestStreak: meta.bestStreak || 0,
+    recordCount,
+  };
+}
+
+export async function verifyProfilePin(profileId: string, pin: string): Promise<boolean> {
+  const profile = await getProfileById(profileId);
+  if (!profile) return false;
+  return verifySaltedPinHash(pin, profile.pinHash, profile.pinSalt);
+}
+
+export async function createProfile(input: CreateProfileInput): Promise<LocalUserProfile> {
+  const displayName = validateDisplayName(input.displayName);
+  const avatarColor = sanitizeAvatarColor(input.avatarColor);
+  const dailyGoal = clampDailyGoal(input.dailyGoal);
+
+  // Hash PIN outside of IDB transaction so async Web Crypto never stalls/aborts tx
+  const pinCreds =
+    input.pin && input.pin.trim().length > 0
+      ? await createSaltedPinHash(input.pin)
+      : {pinHash: null, pinSalt: null};
+
+  const db = await openDatabase();
+  const stores = input.importLegacyDeviceHistory
+    ? [STORE_PROFILES, STORE_PROFILE_HISTORY, STORE_QUESTIONS, STORE_META]
+    : [STORE_PROFILES];
+  const tx = db.transaction(stores, 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+
+  const existingProfiles = (await reqToPromise(pStore.getAll())) as LocalUserProfile[];
+  const existingUsernames = new Set(existingProfiles.map((p) => p.username.toLowerCase()));
+
+  let username: string;
+  if (input.username && input.username.trim().length > 0) {
+    const cleaned = normalizeUsername(input.username);
+    if (cleaned.length < 2) {
+      throw new Error('نام کاربری باید حداقل ۲ کاراکتر معتبر (حروف یا عدد) باشد.');
+    }
+    if (existingUsernames.has(cleaned)) {
+      throw new Error('این نام کاربری قبلاً توسط پروفایل دیگری انتخاب شده است.');
+    }
+    username = cleaned;
+  } else {
+    username = buildDefaultUsername(displayName, existingUsernames);
+  }
+
+  const now = new Date().toISOString();
+  const profileId = generateId('usr');
+
+  let totalScore = 0;
+  let totalAnswered = 0;
+  let totalCorrect = 0;
+  let currentStreak = 0;
+  let bestStreak = 0;
+
+  if (input.importLegacyDeviceHistory) {
+    const qStore = tx.objectStore(STORE_QUESTIONS);
+    const mStore = tx.objectStore(STORE_META);
+    const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+
+    const [allQuestions, rawMeta] = await Promise.all([
+      reqToPromise(qStore.getAll()) as Promise<KnowledgeQuestion[]>,
+      reqToPromise(mStore.get('primary')) as Promise<Partial<UserKnowledgeMeta> | undefined>,
+    ]);
+
+    let importedCount = 0;
+    let importedCorrect = 0;
+    let importedScore = 0;
+
+    for (const q of allQuestions) {
+      const history = q.answerHistory || [];
+      for (const rec of history) {
+        const entry: ProfileAnswerHistoryEntry = {
+          id: generateId('ph'),
+          profileId,
+          questionId: q.id,
+          questionCode: q.code || '',
+          questionText: q.questionText,
+          category: q.category,
+          difficulty: normalizeDifficultyLevel(q.difficulty),
+          selectedIndex: rec.selectedIndex,
+          selectedOptionText: q.options[rec.selectedIndex] ?? '',
+          correctIndex: rec.correctIndex,
+          correctOptionText: q.options[rec.correctIndex] ?? q.options[q.correctIndex] ?? '',
+          isCorrect: rec.isCorrect,
+          pointsEarned: rec.pointsEarned,
+          answeredAt: rec.answeredAt,
+        };
+        hStore.put(entry);
+        importedCount += 1;
+        if (rec.isCorrect) importedCorrect += 1;
+        importedScore += rec.pointsEarned || 0;
+      }
+    }
+
+    totalAnswered = Math.max(importedCount, rawMeta?.totalAnswered || 0);
+    totalCorrect = Math.max(importedCorrect, rawMeta?.totalCorrect || 0);
+    totalScore = Math.max(importedScore, rawMeta?.totalScore || 0);
+    currentStreak = rawMeta?.currentStreak || 0;
+    bestStreak = rawMeta?.bestStreak || 0;
+  }
+
+  const profile: LocalUserProfile = {
+    id: profileId,
+    displayName,
+    username,
+    avatarColor,
+    pinHash: pinCreds.pinHash,
+    pinSalt: pinCreds.pinSalt,
+    dailyGoal,
+    totalScore,
+    totalAnswered,
+    totalCorrect,
+    currentStreak,
+    bestStreak,
+    createdAt: now,
+    lastActiveAt: now,
+  };
+
+  pStore.put(profile);
+  await txDone(tx);
+  return profile;
+}
+
+export async function updateProfile(
+  profileId: string,
+  patch: UpdateProfileInput
+): Promise<LocalUserProfile> {
+  const existing = await getProfileById(profileId);
+  if (!existing) {
+    throw new Error('پروفایل مورد نظر یافت نشد.');
+  }
+
+  const wantsPinChange = patch.newPin !== undefined;
+  if (wantsPinChange && existing.pinHash && existing.pinSalt) {
+    const ok = await verifySaltedPinHash(patch.currentPin ?? '', existing.pinHash, existing.pinSalt);
+    if (!ok) {
+      throw new Error('رمز عبور فعلی نادرست است.');
+    }
+  }
+
+  let nextPinHash = existing.pinHash;
+  let nextPinSalt = existing.pinSalt;
+  if (wantsPinChange) {
+    if (!patch.newPin || patch.newPin.trim() === '') {
+      nextPinHash = null;
+      nextPinSalt = null;
+    } else {
+      const creds = await createSaltedPinHash(patch.newPin);
+      nextPinHash = creds.pinHash;
+      nextPinSalt = creds.pinSalt;
+    }
+  }
+
+  const nextDisplayName =
+    patch.displayName !== undefined ? validateDisplayName(patch.displayName) : existing.displayName;
+  const nextAvatarColor =
+    patch.avatarColor !== undefined ? sanitizeAvatarColor(patch.avatarColor) : existing.avatarColor;
+  const nextDailyGoal =
+    patch.dailyGoal !== undefined ? clampDailyGoal(patch.dailyGoal) : existing.dailyGoal;
+
+  let nextUsername = existing.username;
+  if (patch.username !== undefined) {
+    const cleaned = normalizeUsername(patch.username);
+    if (cleaned.length < 2) {
+      throw new Error('نام کاربری باید حداقل ۲ کاراکتر معتبر باشد.');
+    }
+    nextUsername = cleaned;
+  }
+
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILES, 'readwrite');
+  const store = tx.objectStore(STORE_PROFILES);
+
+  if (nextUsername !== existing.username) {
+    const conflict = (await reqToPromise(store.index('username').get(nextUsername))) as
+      | LocalUserProfile
+      | undefined;
+    if (conflict && conflict.id !== profileId) {
+      throw new Error('این نام کاربری قبلاً توسط پروفایل دیگری استفاده شده است.');
+    }
+  }
+
+  const currentInTx = ((await reqToPromise(store.get(profileId))) as LocalUserProfile | undefined) ?? existing;
+  const updated: LocalUserProfile = {
+    ...currentInTx,
+    displayName: nextDisplayName,
+    username: nextUsername,
+    avatarColor: nextAvatarColor,
+    dailyGoal: nextDailyGoal,
+    pinHash: nextPinHash,
+    pinSalt: nextPinSalt,
+    lastActiveAt: new Date().toISOString(),
+  };
+
+  store.put(updated);
+  await txDone(tx);
+  return updated;
+}
+
+export async function touchProfileLastActive(profileId: string): Promise<LocalUserProfile | null> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILES, 'readwrite');
+  const store = tx.objectStore(STORE_PROFILES);
+  const current = (await reqToPromise(store.get(profileId))) as LocalUserProfile | undefined;
+  if (!current) {
+    await txDone(tx);
+    return null;
+  }
+  const updated: LocalUserProfile = {
+    ...current,
+    lastActiveAt: new Date().toISOString(),
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
+}
+
+export async function recordProfileAnswer(
+  profileId: string,
+  question: KnowledgeQuestion,
+  selectedIndex: number,
+  answeredAtIso?: string
+): Promise<{
+  profile: LocalUserProfile;
+  entry: ProfileAnswerHistoryEntry;
+}> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY], 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+
+  const profile = (await reqToPromise(pStore.get(profileId))) as LocalUserProfile | undefined;
+  if (!profile) {
+    throw new Error('پروفایل فعال در دیتابیس یافت نشد.');
+  }
+
+  const isCorrect = selectedIndex === question.correctIndex;
+  const newStreak = isCorrect ? profile.currentStreak + 1 : 0;
+  const pointsEarned = isCorrect ? getPointsForDifficulty(question.difficulty, newStreak) : 0;
+  const now = answeredAtIso || new Date().toISOString();
+
+  const entry: ProfileAnswerHistoryEntry = {
+    id: generateId('ph'),
+    profileId,
+    questionId: question.id,
+    questionCode: question.code || '',
+    questionText: question.questionText,
+    category: question.category,
+    difficulty: normalizeDifficultyLevel(question.difficulty),
+    selectedIndex,
+    selectedOptionText: question.options[selectedIndex] ?? '',
+    correctIndex: question.correctIndex,
+    correctOptionText: question.options[question.correctIndex] ?? '',
+    isCorrect,
+    pointsEarned,
+    answeredAt: now,
+  };
+
+  const updatedProfile: LocalUserProfile = {
+    ...profile,
+    totalScore: profile.totalScore + pointsEarned,
+    totalAnswered: profile.totalAnswered + 1,
+    totalCorrect: profile.totalCorrect + (isCorrect ? 1 : 0),
+    currentStreak: newStreak,
+    bestStreak: Math.max(profile.bestStreak, newStreak),
+    lastActiveAt: now,
+  };
+
+  hStore.put(entry);
+  pStore.put(updatedProfile);
+  await txDone(tx);
+  return {profile: updatedProfile, entry};
+}
+
+export async function getProfileHistory(profileId: string): Promise<ProfileAnswerHistoryEntry[]> {
+  if (!profileId) return [];
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PROFILE_HISTORY, 'readonly');
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+  const rows = (await reqToPromise(
+    hStore.index('profileId').getAll(profileId)
+  )) as ProfileAnswerHistoryEntry[];
+  await txDone(tx);
+  return rows.sort((a, b) => b.answeredAt.localeCompare(a.answeredAt));
+}
+
+export async function syncProfileHistoryOnQuestionCorrection(
+  updatedQuestion: KnowledgeQuestion,
+  oldDifficulty: DifficultyLevel,
+  recalculatePastAnswers: boolean
+): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILE_HISTORY, STORE_PROFILES], 'readwrite');
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+  const pStore = tx.objectStore(STORE_PROFILES);
+
+  const matching = (await reqToPromise(
+    hStore.index('questionId').getAll(updatedQuestion.id)
+  )) as ProfileAnswerHistoryEntry[];
+
+  if (matching.length === 0) {
+    await txDone(tx);
+    return;
+  }
+
+  const cleanDifficulty = normalizeDifficultyLevel(updatedQuestion.difficulty);
+  const oldBasePts = getDifficultyMeta(oldDifficulty).basePoints;
+  const newBasePts = getDifficultyMeta(cleanDifficulty).basePoints;
+  const difficultyChanged = oldDifficulty !== cleanDifficulty;
+
+  const deltas = new Map<string, {correctDelta: number; scoreDelta: number}>();
+
+  for (const row of matching) {
+    const isNowCorrect = row.selectedIndex === updatedQuestion.correctIndex;
+    let newPts = row.pointsEarned;
+    let nextCorrect = row.isCorrect;
+
+    if (recalculatePastAnswers) {
+      nextCorrect = isNowCorrect;
+      if (isNowCorrect) {
+        if (row.isCorrect && row.pointsEarned > 0) {
+          if (difficultyChanged) {
+            const preservedBonus = Math.max(0, row.pointsEarned - oldBasePts);
+            newPts = newBasePts + preservedBonus;
+          } else {
+            newPts = row.pointsEarned;
+          }
+        } else {
+          newPts = newBasePts;
+        }
+      } else {
+        newPts = 0;
+      }
+
+      const prevDelta = deltas.get(row.profileId) ?? {correctDelta: 0, scoreDelta: 0};
+      prevDelta.correctDelta += (nextCorrect ? 1 : 0) - (row.isCorrect ? 1 : 0);
+      prevDelta.scoreDelta += newPts - row.pointsEarned;
+      deltas.set(row.profileId, prevDelta);
+    }
+
+    hStore.put({
+      ...row,
+      questionCode: updatedQuestion.code || row.questionCode,
+      questionText: updatedQuestion.questionText,
+      category: updatedQuestion.category,
+      difficulty: cleanDifficulty,
+      selectedOptionText: updatedQuestion.options[row.selectedIndex] ?? row.selectedOptionText,
+      correctIndex: recalculatePastAnswers ? updatedQuestion.correctIndex : row.correctIndex,
+      correctOptionText: recalculatePastAnswers
+        ? updatedQuestion.options[updatedQuestion.correctIndex] ?? row.correctOptionText
+        : row.correctOptionText,
+      isCorrect: nextCorrect,
+      pointsEarned: newPts,
+    });
+  }
+
+  for (const [profileId, delta] of deltas.entries()) {
+    if (delta.correctDelta === 0 && delta.scoreDelta === 0) continue;
+    const p = (await reqToPromise(pStore.get(profileId))) as LocalUserProfile | undefined;
+    if (p) {
+      pStore.put({
+        ...p,
+        totalCorrect: Math.max(0, p.totalCorrect + delta.correctDelta),
+        totalScore: Math.max(0, p.totalScore + delta.scoreDelta),
+      });
+    }
+  }
+
+  await txDone(tx);
+}
+
+export async function clearProfileHistory(
+  profileId: string,
+  currentPin?: string
+): Promise<LocalUserProfile> {
+  const existing = await getProfileById(profileId);
+  if (!existing) {
+    throw new Error('پروفایل مورد نظر یافت نشد.');
+  }
+  if (existing.pinHash && existing.pinSalt) {
+    const ok = await verifySaltedPinHash(currentPin ?? '', existing.pinHash, existing.pinSalt);
+    if (!ok) {
+      throw new Error('رمز عبور پروفایل نادرست است.');
+    }
+  }
+
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY], 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+
+  const keys = (await reqToPromise(hStore.index('profileId').getAllKeys(profileId))) as IDBValidKey[];
+  for (const key of keys) {
+    hStore.delete(key);
+  }
+
+  const currentInTx = ((await reqToPromise(pStore.get(profileId))) as LocalUserProfile | undefined) ?? existing;
+  const reset: LocalUserProfile = {
+    ...currentInTx,
+    totalScore: 0,
+    totalAnswered: 0,
+    totalCorrect: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    lastActiveAt: new Date().toISOString(),
+  };
+  pStore.put(reset);
+  await txDone(tx);
+  return reset;
+}
+
+export async function deleteProfile(profileId: string, currentPin?: string): Promise<void> {
+  const existing = await getProfileById(profileId);
+  if (!existing) return;
+
+  if (existing.pinHash && existing.pinSalt) {
+    const ok = await verifySaltedPinHash(currentPin ?? '', existing.pinHash, existing.pinSalt);
+    if (!ok) {
+      throw new Error('رمز عبور پروفایل نادرست است.');
+    }
+  }
+
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_PROFILES, STORE_PROFILE_HISTORY], 'readwrite');
+  const pStore = tx.objectStore(STORE_PROFILES);
+  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
+
+  const keys = (await reqToPromise(hStore.index('profileId').getAllKeys(profileId))) as IDBValidKey[];
+  for (const key of keys) {
+    hStore.delete(key);
+  }
+  pStore.delete(profileId);
+  await txDone(tx);
 }
 
 export const indexedDbRepository: IKnowledgeRepository = {

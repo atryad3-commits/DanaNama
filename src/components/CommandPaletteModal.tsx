@@ -4,12 +4,14 @@ import {
   BookOpen,
   FolderOpen,
   Globe,
+  LogOut,
   Moon,
   Network,
   Pencil,
   Play,
   Search,
   Sun,
+  User,
   X,
 } from 'lucide-react';
 import {motion} from 'motion/react';
@@ -28,9 +30,11 @@ import {QuestionCodeBadge} from './QuestionCodeBadge';
 interface CommandPaletteModalProps {
   questions: KnowledgeQuestion[];
   theme: AppTheme;
+  activeProfileName?: string;
   onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
-  onNavigateView: (view: 'quiz' | 'search' | 'catalog' | 'curate' | 'backup') => void;
+  onNavigateView: (view: 'quiz' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile') => void;
+  onLogout?: () => void;
   onStartFilteredQuiz: (
     categories: QuestionCategory[],
     difficulty: DifficultyLevel | 'ALL'
@@ -43,9 +47,11 @@ interface CommandPaletteModalProps {
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   questions,
   theme,
+  activeProfileName,
   onChangeTheme,
   onClose,
   onNavigateView,
+  onLogout,
   onStartFilteredQuiz,
   onPracticeQuestion,
   onEditQuestion,
@@ -151,10 +157,25 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         <div className="max-h-[65vh] overflow-y-auto divide-y divide-[var(--border-hairline)] p-2">
           {/* Quick Navigation */}
           <div className="py-2 px-2">
-            <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
-              بخش‌های اصلی برنامه
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+                بخش‌های اصلی برنامه
+              </p>
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLogout();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--danger-ink)] hover:underline cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" aria-hidden="true" />
+                  <span>تغییر کاربر / خروج{activeProfileName ? ` (${activeProfileName})` : ''}</span>
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -209,6 +230,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               >
                 <Network className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>شبکه و پشتیبان</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateView('profile');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <User className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>پروفایل و سابقه</span>
               </button>
             </div>
           </div>
