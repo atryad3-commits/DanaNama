@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'دانانما',
           description:
             'برنامه قابل نصب ویندوز برای افزایش اطلاعات عمومی با بانک سوالات چهارگزینه‌ای، ثبت سابقه نمایش و پاسخ‌ها، و گردآوری هوشمند از منابع وب.',
-          theme_color: '#0369A1',
-          background_color: '#F4F7FB',
+          theme_color: '#0B63A6',
+          background_color: '#F3F6FA',
           display: 'standalone',
           start_url: '/',
           scope: '/',

@@ -358,15 +358,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, [filteredQuestions, safePage, pageSize]);
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-10">
+    <div className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-9">
       {/* Categorized Overview (Topic OR Difficulty) */}
       <section>
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
-          <div>
-            <h1 className="font-serif text-2xl font-bold text-[var(--text-primary)]">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--border-hairline)]">
+          <div className="space-y-1.5">
+            <h1 className="font-serif text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--text-primary)]">
               دسته‌بندی سوالات بر اساس موضوع و سطح سختی
             </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            <p className="text-sm text-[var(--text-secondary)]">
               مرور بانک دانستنی‌ها بر پایه حوزه دانشی یا درجه دشواری و شروع آزمون هدفمند
             </p>
           </div>
@@ -1215,13 +1215,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       {/* Question Detail & Full History Modal */}
       {inspectingQuestion && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
         >
           <div
             data-difficulty-level={getDifficultyMeta(inspectingQuestion.difficulty).level}
-            className="diff-card-accent w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
+            className="diff-card-accent w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--popover-shadow)]"
           >
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
               <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">

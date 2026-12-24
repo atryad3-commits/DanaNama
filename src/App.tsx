@@ -1,12 +1,13 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Loader2, X} from 'lucide-react';
+import {Loader2} from 'lucide-react';
 import {MotionConfig} from 'motion/react';
+import {AppShell, ShellAppView} from './components/AppShell';
 import {BackupSettingsView} from './components/BackupSettingsView';
 import {CatalogView} from './components/CatalogView';
 import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
 import {ExamsHubView} from './components/ExamsHubView';
-import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallControls';
+import {OfflineIndicator} from './components/PWAInstallControls';
 import {ProfileGateView} from './components/ProfileGateView';
 import {ProfileView} from './components/ProfileView';
 import {QuizStage} from './components/QuizStage';
@@ -58,14 +59,13 @@ import {
 import {buildProfileQuestionStatsMap, ProfileQuestionStats} from './utils/analytics';
 import {formatPersianNumber} from './utils/importExport';
 import {
-  getProfileInitials,
   loadActiveProfileId,
   saveActiveProfileId,
 } from './utils/profileSecurity';
 import {findQuestionByCode, parseQuestionCodeFromHash} from './utils/questionCode';
 import {buildQuestionSearchIndex} from './utils/questionSearch';
 
-type AppView = 'quiz' | 'exams' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile';
+type AppView = ShellAppView;
 
 export default function App() {
   const {theme, setTheme} = useAppTheme();
@@ -972,137 +972,19 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
-      {/* Strict 3-Zone Top Bar Contract (hidden in distraction-free fullscreen focus/exam mode) */}
-      {!hideGlobalChrome && (
-        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
-          <div className="w-full px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
-            <button
-              type="button"
-              onClick={() => setActiveView('quiz')}
-              className="font-serif text-xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              دانانما
-            </button>
-
-            <nav
-              aria-label="ناوبری اصلی"
-              className="flex items-center gap-6 overflow-x-auto text-sm font-medium"
-            >
-              <button
-                type="button"
-                onClick={() => setActiveView('quiz')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'quiz'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                آزمون تصادفی
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('exams')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'exams'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                آزمون‌ها
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('search')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'search'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                جستجو و ویرایش
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('catalog')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'catalog'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                دسته‌بندی‌ها
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('curate')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'curate'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                ارتقای بانک
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('backup')}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                  activeView === 'backup'
-                    ? 'border-[var(--accent-ink)] text-[var(--text-primary)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                شبکه و پشتیبان
-              </button>
-            </nav>
-
-            <div className="shrink-0 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setActiveView('profile')}
-                aria-label="پروفایل و سابقه شخصی"
-                title={`پروفایل: ${activeProfile.displayName}`}
-                className={`inline-flex items-center gap-2 rounded-lg border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'profile'
-                    ? 'border-[var(--accent-ink)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                }`}
-              >
-                <span
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 select-none"
-                  style={{backgroundColor: activeProfile.avatarColor}}
-                  aria-hidden="true"
-                >
-                  {getProfileInitials(activeProfile.displayName)}
-                </span>
-                <span className="hidden md:inline max-w-[110px] truncate">
-                  {activeProfile.displayName}
-                </span>
-              </button>
-              <PWAInstallButton onInstalledFallbackClick={() => setActiveView('curate')} />
-            </div>
-          </div>
-        </header>
-      )}
-
-      {!hideGlobalChrome && autoCurateBanner && (
-        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 sm:px-6 lg:px-10 py-2.5">
-          <div className="w-full flex items-center justify-between gap-4 text-xs text-[var(--text-primary)]">
-            <span>{autoCurateBanner}</span>
-            <button
-              type="button"
-              onClick={() => setAutoCurateBanner(null)}
-              className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="بستن اعلان"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main className={hideGlobalChrome ? 'flex-1 flex flex-col w-full min-h-screen' : 'flex-1'}>
+      <AppShell
+        activeView={activeView}
+        hideGlobalChrome={hideGlobalChrome}
+        activeProfile={activeProfile}
+        questionCount={questions.length}
+        schemaVersion={meta.schemaVersion}
+        theme={theme}
+        banner={autoCurateBanner}
+        onDismissBanner={() => setAutoCurateBanner(null)}
+        onSelectView={(view) => setActiveView(view)}
+        onChangeTheme={setTheme}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+      >
         {activeView === 'quiz' && (
           <QuizStage
             questions={questions}
@@ -1215,18 +1097,7 @@ export default function App() {
             onNavigateQuiz={() => setActiveView('quiz')}
           />
         )}
-      </main>
-
-      {!hideGlobalChrome && (
-        <footer className="border-t border-[var(--border-hairline)] py-5 px-4 sm:px-6 lg:px-10 text-xs text-[var(--text-muted)]">
-          <div className="w-full flex flex-wrap items-center justify-between gap-4">
-            <span>دانانما — دستیار دسکتاپ افزایش اطلاعات عمومی</span>
-            <span className="tabular-nums">
-              دیتابیس نسخه {formatPersianNumber(meta.schemaVersion)} ({formatPersianNumber(questions.length)} پرسش فعال)
-            </span>
-          </div>
-        </footer>
-      )}
+      </AppShell>
 
       {isCommandPaletteOpen && (
         <CommandPaletteModal
@@ -1260,8 +1131,7 @@ export default function App() {
         />
       )}
 
-      {!isQuizFocusActive && <OfflineIndicator />}
-    </div>
+      {!hideGlobalChrome && <OfflineIndicator />}
     </MotionConfig>
   );
 }

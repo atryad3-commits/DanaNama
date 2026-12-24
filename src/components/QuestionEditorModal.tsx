@@ -226,7 +226,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-question-title"
@@ -236,7 +236,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.16}}
         data-difficulty-level={getDifficultyMeta(difficulty).level}
-        className="diff-card-accent w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl"
+        className="diff-card-accent w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--popover-shadow)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
           <div className="flex flex-wrap items-center gap-2.5">

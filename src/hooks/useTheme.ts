@@ -6,34 +6,38 @@ const THEME_STORAGE_KEY = 'dananama_theme';
 const THEME_CHANGE_EVENT = 'dananama:theme-change';
 
 const THEME_META_COLOR: Record<AppTheme, string> = {
-  daylight: '#0369A1',
+  daylight: '#0B63A6',
   paper: '#0F766E',
-  dark: '#0B1120',
+  dark: '#0A101D',
 };
 
 export const THEME_OPTIONS: Array<{
   id: AppTheme;
   label: string;
+  shortLabel: string;
   description: string;
   swatches: [string, string, string];
 }> = [
   {
     id: 'daylight',
     label: 'سپیدِ روز',
-    description: 'پس‌زمینه روشن و شفاف با آبی فیروزه‌ای ملایم و کنتراست عالی',
-    swatches: ['#F4F7FB', '#FFFFFF', '#0369A1'],
+    shortLabel: 'سپید',
+    description: 'بوم خنک و شفاف با لاجوردی دقیق و کنتراست عالی برای کار روزانه',
+    swatches: ['#F3F6FA', '#FFFFFF', '#0B63A6'],
   },
   {
     id: 'paper',
     label: 'کاغذ مطالعه',
-    description: 'رنگ گرم کتابی و سبزِ یشمی آرامش‌بخش برای مطالعه طولانی بدون خستگی چشم',
-    swatches: ['#F8F4EC', '#FFFDF9', '#0F766E'],
+    shortLabel: 'کاغذ',
+    description: 'رنگ گرم کاغذی و سبزِ یشمی آرامش‌بخش برای مطالعه طولانی بدون خستگی چشم',
+    swatches: ['#F6F1E7', '#FFFDF8', '#0F766E'],
   },
   {
     id: 'dark',
     label: 'شبانه آرام',
-    description: 'سرمه‌ایِ تیره استاندارد با متون روشن و خوانا برای محیط‌های کم‌نور',
-    swatches: ['#0B1120', '#131C31', '#38BDF8'],
+    shortLabel: 'شب',
+    description: 'سرمه‌ایِ عمیق با کنتراست کنترل‌شده و متن روشن برای محیط‌های کم‌نور',
+    swatches: ['#0A101D', '#131D33', '#5BC0F8'],
   },
 ];
 

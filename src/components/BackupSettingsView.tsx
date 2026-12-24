@@ -53,6 +53,7 @@ import {
 } from '../utils/importExport';
 import {formatQuestionCode} from '../utils/questionCode';
 import {CloudDatabasePanel} from './CloudDatabasePanel';
+import {PageHeader} from './PageHeader';
 
 interface BackupSettingsViewProps {
   questions: KnowledgeQuestion[];
@@ -420,16 +421,11 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   };
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
-      <div className="pb-4 border-b border-[var(--border-hairline)]">
-        <h1 className="font-serif text-2xl font-bold text-[var(--text-primary)]">
-          ظاهر، شبکه، همگام‌سازی و پشتیبان‌گیری
-        </h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">
-          شخصی‌سازی تم ظاهری، همگام‌سازی دوطرفه شبکه و مدیریت پشتیبان محلی و سروری با پیش‌نمایش و بررسی یکپارچگی (Schema v
-          {formatPersianNumber(CURRENT_SCHEMA_VERSION)})
-        </p>
-      </div>
+    <div className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-7">
+      <PageHeader
+        title="ظاهر، شبکه، همگام‌سازی و پشتیبان‌گیری"
+        description={`شخصی‌سازی تم ظاهری، همگام‌سازی دوطرفه شبکه و مدیریت پشتیبان محلی و سروری با پیش‌نمایش و بررسی یکپارچگی (Schema v${formatPersianNumber(CURRENT_SCHEMA_VERSION)})`}
+      />
 
       {/* Cloud Normalized Database (Firebase Firestore) */}
       <CloudDatabasePanel

@@ -29,6 +29,7 @@ import {
   SearchSortMode,
   splitHighlightSegments,
 } from '../utils/questionSearch';
+import {PageHeader} from './PageHeader';
 import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
 import {QuestionVisuals} from './QuestionVisuals';
@@ -218,23 +219,18 @@ export const SearchAndEditView: React.FC<SearchAndEditViewProps> = ({
   };
 
   return (
-    <div ref={topRef} className="w-full px-4 sm:px-6 lg:px-10 py-6 md:py-8 space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
-        <div>
-          <h1 className="font-serif text-2xl font-bold text-[var(--text-primary)] tracking-tight">
-            جستجو و ویرایش سوالات
-          </h1>
-          <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-            پیدا کردن سریع سوال با کد اختصاصی یا جستجوی هوشمند فارسی در متن، گزینه‌ها، توضیح و منبع
-          </p>
-        </div>
-        <div className="text-xs text-[var(--text-muted)] tabular-nums flex items-center gap-2">
-          <span>کل بانک: {formatPersianNumber(questions.length)} سوال</span>
-          <span aria-hidden="true">·</span>
-          <span>نتایج: {formatPersianNumber(results.length)} مورد</span>
-        </div>
-      </div>
+    <div ref={topRef} className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6">
+      <PageHeader
+        title="جستجو و ویرایش سوالات"
+        description="پیدا کردن سریع سوال با کد اختصاصی یا جستجوی هوشمند فارسی در متن، گزینه‌ها، توضیح و منبع"
+        actions={
+          <div className="text-xs text-[var(--text-muted)] tabular-nums flex items-center gap-2">
+            <span>کل بانک: {formatPersianNumber(questions.length)} سوال</span>
+            <span aria-hidden="true">·</span>
+            <span>نتایج: {formatPersianNumber(results.length)} مورد</span>
+          </div>
+        }
+      />
 
       {/* Inline Feedback Notice */}
       {notice && (

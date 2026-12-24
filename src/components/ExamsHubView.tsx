@@ -791,7 +791,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
         : 0;
 
     return (
-      <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
+      <div className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-7">
         <div className="pb-5 border-b border-[var(--border-hairline)] flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1.5">
             <p className="text-xs text-[var(--text-muted)]">
@@ -805,7 +805,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                 </>
               )}
             </p>
-            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+            <h1 className="font-serif text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--text-primary)]">
               کارنامه: {activeSummary.title}
             </h1>
           </div>
@@ -1563,8 +1563,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
 
         {/* Finish Confirmation Modal */}
         {isConfirmingFinish && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--card-shadow)]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--popover-shadow)]">
               <div className="flex items-start gap-3">
                 <AlertTriangle
                   className="w-5 h-5 text-[var(--warning-text)] shrink-0 mt-0.5"
@@ -1628,10 +1628,10 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
   );
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
+    <div className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-7">
       <div className="pb-5 border-b border-[var(--border-hairline)] flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+          <h1 className="font-serif text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--text-primary)]">
             آزمون‌های متنوع و زمان‌دار
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">

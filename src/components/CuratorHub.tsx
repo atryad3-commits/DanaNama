@@ -654,7 +654,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           : null;
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-10 py-8 space-y-8">
+    <div className="app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-7">
       {/* Editorial Hero Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden shadow-[var(--card-shadow)]">
         <div className="lg:col-span-7 p-6 md:p-8 flex flex-col justify-between">

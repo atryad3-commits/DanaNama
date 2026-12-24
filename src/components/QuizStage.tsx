@@ -411,7 +411,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
       className={
         isFocusMode
           ? 'w-full min-h-screen flex flex-col px-4 sm:px-6 lg:px-10 py-4 sm:py-5 gap-4'
-          : 'w-full px-4 sm:px-6 lg:px-10 py-6 lg:py-8 space-y-6'
+          : 'app-page-container px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6'
       }
     >
       {isFocusMode ? (

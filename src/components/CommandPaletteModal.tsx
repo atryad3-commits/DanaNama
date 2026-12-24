@@ -129,7 +129,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-16 md:pt-24"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4 pt-16 md:pt-24"
       role="dialog"
       aria-modal="true"
       aria-label="جستجو و دسترسی سریع"
@@ -141,7 +141,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         initial={{opacity: 0, y: -8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.14}}
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--popover-shadow)]"
       >
         <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
           <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />

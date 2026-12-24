@@ -46,12 +46,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({onInstalledFa
 
       {showWindowsGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="windows-pwa-title"
         >
-          <div className="w-full max-w-md rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-[var(--popover-shadow)]">
             <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
               <div className="flex items-center gap-2.5">
                 <Monitor className="w-5 h-5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
@@ -116,7 +116,7 @@ export const OfflineIndicator: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2 text-xs font-medium text-[var(--warning-text)] shadow-sm"
+      className="fixed bottom-16 lg:bottom-4 left-4 z-40 flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2 text-xs font-medium text-[var(--warning-text)] shadow-[var(--popover-shadow)]"
       role="status"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
