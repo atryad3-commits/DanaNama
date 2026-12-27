@@ -90,6 +90,19 @@ export interface QuestionMedia {
   chart?: QuestionChartSpec;
 }
 
+export interface OptionBreakdownItem {
+  index: number;
+  reason: string;
+}
+
+export interface StudyGuideCache {
+  hint?: string;
+  deepNote?: string;
+  memoryTip?: string;
+  optionReasons?: OptionBreakdownItem[];
+  updatedAt: string;
+}
+
 export interface KnowledgeQuestion {
   id: string;
   code: string;
@@ -105,6 +118,7 @@ export interface KnowledgeQuestion {
   curatedBy?: string;
   difficulty: DifficultyLevel;
   media?: QuestionMedia;
+  studyGuide?: StudyGuideCache;
   shownCount: number;
   lastShownAt: string | null;
   answerHistory: AnswerRecord[];
@@ -163,6 +177,10 @@ export interface KnowledgeBackupPayload {
   profiles?: LocalUserProfile[];
   profileHistory?: ProfileAnswerHistoryEntry[];
   examSessions?: ExamSessionRecord[];
+  reviewStates?: ReviewStateRecord[];
+  studyCollections?: StudyCollectionRecord[];
+  bookmarks?: BookmarkRecord[];
+  questionNotes?: QuestionNoteRecord[];
 }
 
 export interface LocalBackupSnapshot {
@@ -364,3 +382,76 @@ export interface ExamSessionRecord {
   peakDifficultyLevel?: number;
   items: ExamItemResult[];
 }
+
+export type LeitnerBox = 1 | 2 | 3 | 4 | 5;
+export type ReviewQuality = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+
+export interface ReviewStateRecord {
+  id: string; // `${profileId}::${questionId}`
+  profileId: string;
+  questionId: string;
+  box: LeitnerBox;
+  easeFactor: number;
+  intervalDays: number;
+  repetitions: number;
+  lapses: number;
+  lastQuality: ReviewQuality | null;
+  lastReviewedAt: string | null;
+  nextReviewAt: string;
+  updatedAt: string;
+  revision: number;
+  deletedAt: string | null;
+}
+
+export interface StudyCollectionRecord {
+  id: string;
+  profileId: string;
+  name: string;
+  description: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+  revision: number;
+  deletedAt: string | null;
+}
+
+export interface BookmarkRecord {
+  id: string; // `${profileId}::${questionId}`
+  profileId: string;
+  questionId: string;
+  collectionIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  revision: number;
+  deletedAt: string | null;
+}
+
+export interface QuestionNoteRecord {
+  id: string; // `${profileId}::${questionId}`
+  profileId: string;
+  questionId: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  revision: number;
+  deletedAt: string | null;
+}
+
+export interface LearningSyncBundle {
+  reviewStates: ReviewStateRecord[];
+  studyCollections: StudyCollectionRecord[];
+  bookmarks: BookmarkRecord[];
+  questionNotes: QuestionNoteRecord[];
+}
+
+export interface LearningSyncExchangeResponse {
+  serverNodeId: string;
+  serverTime: string;
+  remoteChanges: LearningSyncBundle;
+  stats: {
+    receivedCount: number;
+    acceptedOnServer: number;
+    sentToClient: number;
+  };
+}
+

@@ -694,7 +694,7 @@ export const QuestionVisuals: React.FC<QuestionVisualsProps> = ({media, compact 
 
       {zoomedImage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4 pt-safe pb-safe"
           role="dialog"
           aria-modal="true"
           aria-label="نمایش بزرگ شکل سوال"
@@ -703,7 +703,7 @@ export const QuestionVisuals: React.FC<QuestionVisualsProps> = ({media, compact 
           <button
             type="button"
             onClick={() => setZoomedImage(null)}
-            className="fixed top-5 left-5 rounded-full bg-white/15 p-2 text-white hover:bg-white/25 cursor-pointer"
+            className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] left-4 w-11 h-11 flex items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
             aria-label="بستن بزرگ‌نمایی"
           >
             <X className="w-5 h-5" />
@@ -711,7 +711,7 @@ export const QuestionVisuals: React.FC<QuestionVisualsProps> = ({media, compact 
           <img
             src={zoomedImage}
             alt={media?.imageCaption || 'شکل سوال'}
-            className="max-h-[90vh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
+            className="max-h-[86dvh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />
         </div>

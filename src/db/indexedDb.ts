@@ -2,22 +2,34 @@ import {SEED_QUESTIONS} from '../data/seedQuestions';
 import {IKnowledgeRepository} from '../storage/storageAdapter';
 import {
   AnswerRecord,
+  BookmarkRecord,
   CreateProfileInput,
   CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
   ExamSessionRecord,
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  LearningSyncBundle,
   LocalBackupSnapshot,
   LocalUserProfile,
   NewQuestionInput,
   ProfileAnswerHistoryEntry,
   QuestionCategory,
+  QuestionNoteRecord,
   QuestionOrigin,
   QuizSelectionMode,
+  ReviewQuality,
+  ReviewStateRecord,
+  StudyCollectionRecord,
+  StudyGuideCache,
   UpdateProfileInput,
   UserKnowledgeMeta,
 } from '../types/knowledge';
+import {
+  applyReviewRating,
+  makeCompositeProfileKey,
+  qualityFromAnswerCorrectness,
+} from '../utils/spacedRepetition';
 import {
   addToDuplicateIndex,
   buildDuplicateIndex,
@@ -59,13 +71,17 @@ import {
 } from '../utils/random';
 
 const DB_NAME = 'dananama_knowledge_db';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORE_QUESTIONS = 'questions';
 const STORE_META = 'meta';
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_PROFILES = 'profiles';
 const STORE_PROFILE_HISTORY = 'profileHistory';
 const STORE_EXAM_SESSIONS = 'examSessions';
+const STORE_REVIEW_STATES = 'reviewStates';
+const STORE_STUDY_COLLECTIONS = 'studyCollections';
+const STORE_BOOKMARKS = 'bookmarks';
+const STORE_QUESTION_NOTES = 'questionNotes';
 const MAX_LOCAL_SNAPSHOTS = 6;
 
 function generateId(prefix = 'q'): string {
@@ -172,6 +188,34 @@ function openDatabase(): Promise<IDBDatabase> {
         eStore.createIndex('profileId', 'profileId', {unique: false});
         eStore.createIndex('completedAt', 'completedAt', {unique: false});
         eStore.createIndex('mode', 'mode', {unique: false});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_REVIEW_STATES)) {
+        const rStore = db.createObjectStore(STORE_REVIEW_STATES, {keyPath: 'id'});
+        rStore.createIndex('profileId', 'profileId', {unique: false});
+        rStore.createIndex('questionId', 'questionId', {unique: false});
+        rStore.createIndex('updatedAt', 'updatedAt', {unique: false});
+        rStore.createIndex('nextReviewAt', 'nextReviewAt', {unique: false});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_STUDY_COLLECTIONS)) {
+        const cStore = db.createObjectStore(STORE_STUDY_COLLECTIONS, {keyPath: 'id'});
+        cStore.createIndex('profileId', 'profileId', {unique: false});
+        cStore.createIndex('updatedAt', 'updatedAt', {unique: false});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_BOOKMARKS)) {
+        const bStore = db.createObjectStore(STORE_BOOKMARKS, {keyPath: 'id'});
+        bStore.createIndex('profileId', 'profileId', {unique: false});
+        bStore.createIndex('questionId', 'questionId', {unique: false});
+        bStore.createIndex('updatedAt', 'updatedAt', {unique: false});
+      }
+
+      if (!db.objectStoreNames.contains(STORE_QUESTION_NOTES)) {
+        const nStore = db.createObjectStore(STORE_QUESTION_NOTES, {keyPath: 'id'});
+        nStore.createIndex('profileId', 'profileId', {unique: false});
+        nStore.createIndex('questionId', 'questionId', {unique: false});
+        nStore.createIndex('updatedAt', 'updatedAt', {unique: false});
       }
     };
 
@@ -1290,15 +1334,37 @@ export async function listAllExamSessions(): Promise<ExamSessionRecord[]> {
   return rows.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
 }
 
+async function getAllFromStore<T>(storeName: string): Promise<T[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readonly');
+  const rows = (await reqToPromise(tx.objectStore(storeName).getAll())) as T[];
+  await txDone(tx);
+  return rows;
+}
+
 export async function exportFullBackup(
   source: 'client' | 'snapshot' = 'client'
 ): Promise<KnowledgeBackupPayload> {
-  const [questions, meta, profiles, profileHistory, examSessions] = await Promise.all([
+  const [
+    questions,
+    meta,
+    profiles,
+    profileHistory,
+    examSessions,
+    reviewStates,
+    studyCollections,
+    bookmarks,
+    questionNotes,
+  ] = await Promise.all([
     getAllQuestionsIncludingDeleted(),
     getMetaStats(),
     listProfiles(),
     listAllProfileHistories(),
     listAllExamSessions(),
+    getAllFromStore<ReviewStateRecord>(STORE_REVIEW_STATES),
+    getAllFromStore<StudyCollectionRecord>(STORE_STUDY_COLLECTIONS),
+    getAllFromStore<BookmarkRecord>(STORE_BOOKMARKS),
+    getAllFromStore<QuestionNoteRecord>(STORE_QUESTION_NOTES),
   ]);
   const checksum = computeBackupChecksum(questions, CURRENT_SCHEMA_VERSION);
   return {
@@ -1313,6 +1379,10 @@ export async function exportFullBackup(
     profiles,
     profileHistory,
     examSessions,
+    reviewStates,
+    studyCollections,
+    bookmarks,
+    questionNotes,
   };
 }
 
@@ -1411,6 +1481,10 @@ export async function restoreFromBackup(
   const deviceId = getOrCreatePersistentDeviceId();
   const hasProfileBackup = Array.isArray(payload.profiles) && payload.profiles.length > 0;
   const hasExamBackup = Array.isArray(payload.examSessions);
+  const hasReviewBackup = Array.isArray(payload.reviewStates);
+  const hasCollectionBackup = Array.isArray(payload.studyCollections);
+  const hasBookmarkBackup = Array.isArray(payload.bookmarks);
+  const hasNoteBackup = Array.isArray(payload.questionNotes);
   const txStores = [STORE_QUESTIONS, STORE_META];
   if (hasProfileBackup) {
     txStores.push(STORE_PROFILES, STORE_PROFILE_HISTORY);
@@ -1418,6 +1492,10 @@ export async function restoreFromBackup(
   if (hasExamBackup) {
     txStores.push(STORE_EXAM_SESSIONS);
   }
+  if (hasReviewBackup) txStores.push(STORE_REVIEW_STATES);
+  if (hasCollectionBackup) txStores.push(STORE_STUDY_COLLECTIONS);
+  if (hasBookmarkBackup) txStores.push(STORE_BOOKMARKS);
+  if (hasNoteBackup) txStores.push(STORE_QUESTION_NOTES);
   const tx = db.transaction(txStores, 'readwrite');
   const qStore = tx.objectStore(STORE_QUESTIONS);
   const mStore = tx.objectStore(STORE_META);
@@ -1587,6 +1665,34 @@ export async function restoreFromBackup(
       }
     }
   }
+
+  const restoreLwwStore = async <T extends {id: string; profileId: string; updatedAt?: string; revision?: number}>(
+    storeName: string,
+    items: T[] | undefined,
+    enabled: boolean
+  ) => {
+    if (!enabled || !Array.isArray(items)) return;
+    const store = tx.objectStore(storeName);
+    if (strategy === 'replace' && hasProfileBackup) {
+      await reqToPromise(store.clear());
+    }
+    for (const item of items) {
+      if (!item || !item.id || !item.profileId) continue;
+      if (strategy === 'replace') {
+        store.put(item);
+      } else {
+        const existing = (await reqToPromise(store.get(item.id))) as T | undefined;
+        if (!existing || isIncomingRecordNewer(existing, item)) {
+          store.put(item);
+        }
+      }
+    }
+  };
+
+  await restoreLwwStore(STORE_REVIEW_STATES, payload.reviewStates, hasReviewBackup);
+  await restoreLwwStore(STORE_STUDY_COLLECTIONS, payload.studyCollections, hasCollectionBackup);
+  await restoreLwwStore(STORE_BOOKMARKS, payload.bookmarks, hasBookmarkBackup);
+  await restoreLwwStore(STORE_QUESTION_NOTES, payload.questionNotes, hasNoteBackup);
 
   await txDone(tx);
   const finalList = await getAllQuestions();
@@ -2129,23 +2235,35 @@ export async function deleteProfile(profileId: string, currentPin?: string): Pro
 
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORE_PROFILES, STORE_PROFILE_HISTORY, STORE_EXAM_SESSIONS],
+    [
+      STORE_PROFILES,
+      STORE_PROFILE_HISTORY,
+      STORE_EXAM_SESSIONS,
+      STORE_REVIEW_STATES,
+      STORE_STUDY_COLLECTIONS,
+      STORE_BOOKMARKS,
+      STORE_QUESTION_NOTES,
+    ],
     'readwrite'
   );
   const pStore = tx.objectStore(STORE_PROFILES);
-  const hStore = tx.objectStore(STORE_PROFILE_HISTORY);
-  const eStore = tx.objectStore(STORE_EXAM_SESSIONS);
+  const profileStores = [
+    tx.objectStore(STORE_PROFILE_HISTORY),
+    tx.objectStore(STORE_EXAM_SESSIONS),
+    tx.objectStore(STORE_REVIEW_STATES),
+    tx.objectStore(STORE_STUDY_COLLECTIONS),
+    tx.objectStore(STORE_BOOKMARKS),
+    tx.objectStore(STORE_QUESTION_NOTES),
+  ];
 
-  const [keys, examKeys] = await Promise.all([
-    reqToPromise(hStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
-    reqToPromise(eStore.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>,
-  ]);
-  for (const key of keys) {
-    hStore.delete(key);
-  }
-  for (const key of examKeys) {
-    eStore.delete(key);
-  }
+  const keyLists = await Promise.all(
+    profileStores.map((st) => reqToPromise(st.index('profileId').getAllKeys(profileId)) as Promise<IDBValidKey[]>)
+  );
+  profileStores.forEach((st, idx) => {
+    for (const key of keyLists[idx]) {
+      st.delete(key);
+    }
+  });
   pStore.delete(profileId);
   await txDone(tx);
 }
@@ -2233,6 +2351,338 @@ export async function pruneOrphanedProfileHistory(
 
   await txDone(tx);
   return {profile: updatedProfile, removedCount};
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: Study Guide Cache, SM-2/Leitner Review, Bookmarks, Collections & Notes
+// ---------------------------------------------------------------------------
+
+function isIncomingRecordNewer(
+  existing: {updatedAt?: string; revision?: number},
+  incoming: {updatedAt?: string; revision?: number}
+): boolean {
+  const existingTime = Date.parse(existing.updatedAt || '') || 0;
+  const incomingTime = Date.parse(incoming.updatedAt || '') || 0;
+  if (incomingTime !== existingTime) return incomingTime > existingTime;
+  return (incoming.revision ?? 0) > (existing.revision ?? 0);
+}
+
+export async function saveQuestionStudyGuide(
+  questionId: string,
+  partial: Partial<Omit<StudyGuideCache, 'updatedAt'>>
+): Promise<KnowledgeQuestion | null> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_QUESTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_QUESTIONS);
+  const existing = (await reqToPromise(store.get(questionId))) as KnowledgeQuestion | undefined;
+  if (!existing) {
+    await txDone(tx);
+    return null;
+  }
+  const now = new Date().toISOString();
+  const mergedGuide: StudyGuideCache = {
+    ...(existing.studyGuide ?? {updatedAt: now}),
+    ...partial,
+    updatedAt: now,
+  };
+  const updated: KnowledgeQuestion = {
+    ...existing,
+    studyGuide: mergedGuide,
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
+}
+
+export async function listReviewStatesByProfile(profileId: string): Promise<ReviewStateRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_REVIEW_STATES, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_REVIEW_STATES).index('profileId').getAll(profileId)
+  )) as ReviewStateRecord[];
+  await txDone(tx);
+  return rows.filter((r) => !r.deletedAt);
+}
+
+export async function recordReviewRating(
+  profileId: string,
+  questionId: string,
+  quality: ReviewQuality
+): Promise<ReviewStateRecord> {
+  const db = await openDatabase();
+  const id = makeCompositeProfileKey(profileId, questionId);
+  const tx = db.transaction(STORE_REVIEW_STATES, 'readwrite');
+  const store = tx.objectStore(STORE_REVIEW_STATES);
+  const existing = (await reqToPromise(store.get(id))) as ReviewStateRecord | undefined;
+  const next = applyReviewRating(existing ?? null, profileId, questionId, quality);
+  store.put(next);
+  await txDone(tx);
+  return next;
+}
+
+export async function recordReviewFromAnswer(
+  profileId: string,
+  questionId: string,
+  isCorrect: boolean
+): Promise<ReviewStateRecord> {
+  return recordReviewRating(profileId, questionId, qualityFromAnswerCorrectness(isCorrect));
+}
+
+export async function listStudyCollectionsByProfile(
+  profileId: string
+): Promise<StudyCollectionRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_STUDY_COLLECTIONS, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_STUDY_COLLECTIONS).index('profileId').getAll(profileId)
+  )) as StudyCollectionRecord[];
+  await txDone(tx);
+  return rows
+    .filter((c) => !c.deletedAt)
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+}
+
+export async function upsertStudyCollection(input: {
+  id?: string;
+  profileId: string;
+  name: string;
+  description?: string;
+  color?: string;
+}): Promise<StudyCollectionRecord> {
+  const cleanName = input.name.trim().slice(0, 60);
+  if (cleanName.length < 2) {
+    throw new Error('نام مجموعه باید حداقل ۲ حرف باشد.');
+  }
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_STUDY_COLLECTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_STUDY_COLLECTIONS);
+  const now = new Date().toISOString();
+  const id = input.id || generateId('col');
+  const existing = input.id
+    ? ((await reqToPromise(store.get(id))) as StudyCollectionRecord | undefined)
+    : undefined;
+  const record: StudyCollectionRecord = {
+    id,
+    profileId: input.profileId,
+    name: cleanName,
+    description: (input.description ?? existing?.description ?? '').trim().slice(0, 240),
+    color: sanitizeAvatarColor(input.color ?? existing?.color),
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    revision: (existing?.revision ?? 0) + 1,
+    deletedAt: null,
+  };
+  store.put(record);
+  await txDone(tx);
+  return record;
+}
+
+export async function deleteStudyCollection(collectionId: string, profileId: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORE_STUDY_COLLECTIONS, STORE_BOOKMARKS], 'readwrite');
+  const cStore = tx.objectStore(STORE_STUDY_COLLECTIONS);
+  const bStore = tx.objectStore(STORE_BOOKMARKS);
+  const now = new Date().toISOString();
+
+  const existing = (await reqToPromise(cStore.get(collectionId))) as StudyCollectionRecord | undefined;
+  if (existing && existing.profileId === profileId) {
+    cStore.put({
+      ...existing,
+      deletedAt: now,
+      updatedAt: now,
+      revision: existing.revision + 1,
+    });
+  }
+
+  const bookmarks = (await reqToPromise(
+    bStore.index('profileId').getAll(profileId)
+  )) as BookmarkRecord[];
+  for (const bm of bookmarks) {
+    if (bm.collectionIds.includes(collectionId)) {
+      bStore.put({
+        ...bm,
+        collectionIds: bm.collectionIds.filter((cid) => cid !== collectionId),
+        updatedAt: now,
+        revision: bm.revision + 1,
+      });
+    }
+  }
+  await txDone(tx);
+}
+
+export async function listBookmarksByProfile(profileId: string): Promise<BookmarkRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_BOOKMARKS, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_BOOKMARKS).index('profileId').getAll(profileId)
+  )) as BookmarkRecord[];
+  await txDone(tx);
+  return rows.filter((b) => !b.deletedAt);
+}
+
+export async function toggleBookmark(
+  profileId: string,
+  questionId: string
+): Promise<BookmarkRecord> {
+  const db = await openDatabase();
+  const id = makeCompositeProfileKey(profileId, questionId);
+  const tx = db.transaction(STORE_BOOKMARKS, 'readwrite');
+  const store = tx.objectStore(STORE_BOOKMARKS);
+  const existing = (await reqToPromise(store.get(id))) as BookmarkRecord | undefined;
+  const now = new Date().toISOString();
+  const willDelete = Boolean(existing && !existing.deletedAt);
+
+  const next: BookmarkRecord = {
+    id,
+    profileId,
+    questionId,
+    collectionIds: willDelete ? [] : (existing?.collectionIds ?? []),
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    revision: (existing?.revision ?? 0) + 1,
+    deletedAt: willDelete ? now : null,
+  };
+  store.put(next);
+  await txDone(tx);
+  return next;
+}
+
+export async function setBookmarkCollections(
+  profileId: string,
+  questionId: string,
+  collectionIds: string[]
+): Promise<BookmarkRecord> {
+  const db = await openDatabase();
+  const id = makeCompositeProfileKey(profileId, questionId);
+  const tx = db.transaction(STORE_BOOKMARKS, 'readwrite');
+  const store = tx.objectStore(STORE_BOOKMARKS);
+  const existing = (await reqToPromise(store.get(id))) as BookmarkRecord | undefined;
+  const now = new Date().toISOString();
+  const cleanIds = Array.from(new Set(collectionIds.filter(Boolean))).slice(0, 30);
+
+  const next: BookmarkRecord = {
+    id,
+    profileId,
+    questionId,
+    collectionIds: cleanIds,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    revision: (existing?.revision ?? 0) + 1,
+    deletedAt: null,
+  };
+  store.put(next);
+  await txDone(tx);
+  return next;
+}
+
+export async function listQuestionNotesByProfile(
+  profileId: string
+): Promise<QuestionNoteRecord[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_QUESTION_NOTES, 'readonly');
+  const rows = (await reqToPromise(
+    tx.objectStore(STORE_QUESTION_NOTES).index('profileId').getAll(profileId)
+  )) as QuestionNoteRecord[];
+  await txDone(tx);
+  return rows.filter((n) => !n.deletedAt && n.content.trim().length > 0);
+}
+
+export async function saveQuestionNote(
+  profileId: string,
+  questionId: string,
+  content: string
+): Promise<QuestionNoteRecord> {
+  const db = await openDatabase();
+  const id = makeCompositeProfileKey(profileId, questionId);
+  const tx = db.transaction(STORE_QUESTION_NOTES, 'readwrite');
+  const store = tx.objectStore(STORE_QUESTION_NOTES);
+  const existing = (await reqToPromise(store.get(id))) as QuestionNoteRecord | undefined;
+  const now = new Date().toISOString();
+  const cleanContent = content.trim().slice(0, 2000);
+
+  const next: QuestionNoteRecord = {
+    id,
+    profileId,
+    questionId,
+    content: cleanContent,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    revision: (existing?.revision ?? 0) + 1,
+    deletedAt: cleanContent.length === 0 ? now : null,
+  };
+  store.put(next);
+  await txDone(tx);
+  return next;
+}
+
+export async function getAllLearningSyncBundle(
+  profileId?: string,
+  sinceIso?: string | null
+): Promise<LearningSyncBundle> {
+  const filterRows = <T extends {profileId: string; updatedAt: string}>(rows: T[]): T[] => {
+    const sinceMs = sinceIso ? Date.parse(sinceIso) : 0;
+    return rows.filter((r) => {
+      if (profileId && r.profileId !== profileId) return false;
+      if (sinceMs > 0) {
+        return (Date.parse(r.updatedAt) || 0) > sinceMs;
+      }
+      return true;
+    });
+  };
+
+  const [reviewStates, studyCollections, bookmarks, questionNotes] = await Promise.all([
+    getAllFromStore<ReviewStateRecord>(STORE_REVIEW_STATES),
+    getAllFromStore<StudyCollectionRecord>(STORE_STUDY_COLLECTIONS),
+    getAllFromStore<BookmarkRecord>(STORE_BOOKMARKS),
+    getAllFromStore<QuestionNoteRecord>(STORE_QUESTION_NOTES),
+  ]);
+
+  return {
+    reviewStates: filterRows(reviewStates),
+    studyCollections: filterRows(studyCollections),
+    bookmarks: filterRows(bookmarks),
+    questionNotes: filterRows(questionNotes),
+  };
+}
+
+export async function applyRemoteLearningSyncBundle(
+  bundle: Partial<LearningSyncBundle>
+): Promise<{mergedCount: number}> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [
+      STORE_REVIEW_STATES,
+      STORE_STUDY_COLLECTIONS,
+      STORE_BOOKMARKS,
+      STORE_QUESTION_NOTES,
+    ],
+    'readwrite'
+  );
+  let mergedCount = 0;
+
+  const mergeList = async <T extends {id: string; profileId: string; updatedAt: string; revision: number}>(
+    storeName: string,
+    incomingList: T[] | undefined
+  ) => {
+    if (!Array.isArray(incomingList)) return;
+    const store = tx.objectStore(storeName);
+    for (const incoming of incomingList) {
+      if (!incoming || !incoming.id || !incoming.profileId) continue;
+      const existing = (await reqToPromise(store.get(incoming.id))) as T | undefined;
+      if (!existing || isIncomingRecordNewer(existing, incoming)) {
+        store.put(incoming);
+        mergedCount += 1;
+      }
+    }
+  };
+
+  await mergeList(STORE_REVIEW_STATES, bundle.reviewStates);
+  await mergeList(STORE_STUDY_COLLECTIONS, bundle.studyCollections);
+  await mergeList(STORE_BOOKMARKS, bundle.bookmarks);
+  await mergeList(STORE_QUESTION_NOTES, bundle.questionNotes);
+
+  await txDone(tx);
+  return {mergedCount};
 }
 
 export const indexedDbRepository: IKnowledgeRepository = {

@@ -4,11 +4,14 @@ import {
   CloudUpload,
   Compass,
   FolderKanban,
+  Home,
   LayoutGrid,
   Menu,
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  Printer,
+  RotateCcw,
   Search,
   Sparkles,
   Sun,
@@ -21,13 +24,17 @@ import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {LocalUserProfile} from '../types/knowledge';
 import {formatPersianNumber} from '../utils/importExport';
 import {getProfileInitials} from '../utils/profileSecurity';
+import {BRAND_NAME, BRAND_SUBTITLE, BrandLogoMark} from './BrandLogo';
 import {PWAInstallButton} from './PWAInstallControls';
 
 export type ShellAppView =
+  | 'dashboard'
   | 'quiz'
+  | 'review'
   | 'exams'
   | 'search'
   | 'catalog'
+  | 'print'
   | 'curate'
   | 'backup'
   | 'profile';
@@ -43,12 +50,28 @@ interface NavItemDef {
 
 const NAV_ITEMS: NavItemDef[] = [
   {
+    id: 'dashboard',
+    label: 'پیشخوان امروز',
+    mobileLabel: 'پیشخوان',
+    icon: Home,
+    group: 'practice',
+    subtitle: 'هدف روزانه، مرورهای سررسیدشده و پیشرفت',
+  },
+  {
     id: 'quiz',
     label: 'آزمون تصادفی',
     mobileLabel: 'تمرین',
     icon: Compass,
     group: 'practice',
     subtitle: 'تمرین تعاملی و یادگیری پیوسته',
+  },
+  {
+    id: 'review',
+    label: 'مرور و نشانک‌ها',
+    mobileLabel: 'مرور',
+    icon: RotateCcw,
+    group: 'practice',
+    subtitle: 'لایتنر، فلش‌کارت، مجموعه‌ها و یادداشت',
   },
   {
     id: 'exams',
@@ -75,6 +98,14 @@ const NAV_ITEMS: NavItemDef[] = [
     subtitle: 'یافتن سریع، اصلاح و مدیریت سوالات',
   },
   {
+    id: 'print',
+    label: 'برگه چاپی',
+    mobileLabel: 'چاپ',
+    icon: Printer,
+    group: 'library',
+    subtitle: 'ساخت برگه آزمون A4 با کلید پاسخنامه',
+  },
+  {
     id: 'curate',
     label: 'ارتقای بانک',
     mobileLabel: 'ارتقا',
@@ -93,10 +124,13 @@ const NAV_ITEMS: NavItemDef[] = [
 ];
 
 const VIEW_TITLES: Record<ShellAppView, {title: string; subtitle: string}> = {
+  dashboard: {title: 'پیشخوان امروز', subtitle: 'هدف روزانه، مرورهای سررسیدشده و پیشرفت'},
   quiz: {title: 'آزمون تصادفی', subtitle: 'تمرین تعاملی و یادگیری پیوسته'},
+  review: {title: 'مرور و نشانک‌ها', subtitle: 'لایتنر، فلش‌کارت، مجموعه‌ها و یادداشت'},
   exams: {title: 'آزمون‌های متنوع', subtitle: 'آزمون زمان‌دار، نمره منفی و بقا'},
   catalog: {title: 'دسته‌بندی‌ها', subtitle: 'مرور موضوعی و تحلیل سطوح دشواری'},
   search: {title: 'جستجو و ویرایش', subtitle: 'یافتن سریع، اصلاح و مدیریت سوالات'},
+  print: {title: 'برگه آزمون چاپی', subtitle: 'ساخت برگه آزمون A4 با کلید پاسخنامه'},
   curate: {title: 'ارتقای بانک', subtitle: 'گردآوری هوشمند و افزودن دستی پرسش'},
   backup: {title: 'شبکه و پشتیبان', subtitle: 'همگام‌سازی شبکه، نسخه پشتیبان و ظاهر'},
   profile: {title: 'پروفایل و سابقه شخصی', subtitle: 'آمار پیشرفت، هدف روزانه و کارنامه پاسخ‌ها'},
@@ -166,8 +200,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   if (hideGlobalChrome) {
     return (
-      <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        <main className="flex-1 flex flex-col w-full min-h-screen">{children}</main>
+      <div className="min-h-[100dvh] flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <main className="flex-1 flex flex-col w-full min-h-[100dvh] pt-safe pb-safe">{children}</main>
       </div>
     );
   }
@@ -179,10 +213,15 @@ export const AppShell: React.FC<AppShellProps> = ({
   const currentMeta = VIEW_TITLES[activeView];
 
   const isSecondaryActive =
-    activeView === 'curate' || activeView === 'backup' || activeView === 'profile';
+    activeView === 'catalog' ||
+    activeView === 'search' ||
+    activeView === 'print' ||
+    activeView === 'curate' ||
+    activeView === 'backup' ||
+    activeView === 'profile';
 
   return (
-    <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
+    <div className="min-h-[100dvh] flex bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150 overflow-x-clip">
       {/* Desktop fixed right-side navigation sidebar (RTL start edge) */}
       <aside
         aria-label="ناوبری جانبی"
@@ -199,18 +238,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           {!isCollapsed && (
             <button
               type="button"
-              onClick={() => handleNavigate('quiz')}
+              onClick={() => handleNavigate('dashboard')}
               className="flex items-center gap-2.5 min-w-0 cursor-pointer group"
             >
-              <span
-                aria-hidden="true"
-                className="w-7 h-7 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-serif font-bold text-sm shrink-0 shadow-[var(--card-shadow)]"
-              >
-                د
-              </span>
-              <span className="font-serif text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap group-hover:text-[var(--accent-ink)] transition-colors">
-                دانانما
-              </span>
+              <BrandLogoMark className="w-8 h-8 shrink-0 drop-shadow-xs" />
+              <div className="min-w-0 text-right leading-tight">
+                <span className="block font-serif text-[17px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap group-hover:text-[var(--accent-ink)] transition-colors">
+                  {BRAND_NAME}
+                </span>
+                <span className="block text-[10px] font-medium text-[var(--text-muted)] truncate whitespace-nowrap">
+                  یادگیری و آزمون هوشمند
+                </span>
+              </div>
             </button>
           )}
           <button
@@ -422,22 +461,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main workspace column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Compact sticky top utility bar (desktop h-14, mobile h-12) */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
-          <div className="w-full h-12 lg:h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 min-w-0">
+        {/* Compact sticky top utility bar (desktop h-14, mobile h-12 + safe-area) */}
+        <header className="sticky top-0 z-30 pt-safe border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
+          <div className="w-full h-12 lg:h-14 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => handleNavigate('quiz')}
-                className="lg:hidden flex items-center gap-2 shrink-0 cursor-pointer"
-                aria-label="دانانما"
+                onClick={() => handleNavigate('dashboard')}
+                className="lg:hidden min-w-[38px] min-h-[38px] flex items-center justify-center shrink-0 cursor-pointer rounded-lg active:scale-95 transition-transform"
+                aria-label="صفحه پیشخوان دانانما"
               >
-                <span
-                  aria-hidden="true"
-                  className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center font-serif font-bold text-xs"
-                >
-                  د
-                </span>
+                <BrandLogoMark className="w-7 h-7 shrink-0" />
               </button>
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-sm font-semibold text-[var(--text-primary)] truncate whitespace-nowrap">
@@ -455,15 +489,15 @@ export const AppShell: React.FC<AppShellProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
                 aria-label="جستجوی سریع"
                 title="جستجوی سریع (Ctrl+K)"
-                className="lg:hidden w-8 h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="lg:hidden w-10 h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-transform cursor-pointer"
               >
-                <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                <Search className="w-4 h-4" aria-hidden="true" />
               </button>
               <div className="hidden sm:block">
                 <PWAInstallButton onInstalledFallbackClick={() => handleNavigate('curate')} />
@@ -472,7 +506,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={() => handleNavigate('profile')}
                 aria-label="پروفایل و سابقه شخصی"
-                className="lg:hidden w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 cursor-pointer"
+                className="lg:hidden w-9 h-9 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 active:scale-95 transition-transform cursor-pointer"
                 style={{backgroundColor: activeProfile.avatarColor}}
               >
                 {getProfileInitials(activeProfile.displayName)}
@@ -500,13 +534,15 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        {/* Main view content (extra bottom padding on mobile for fixed tab bar) */}
-        <main className="flex-1 pb-20 lg:pb-0">{children}</main>
+        {/* Main view content (extra bottom padding on mobile for fixed tab bar + safe area) */}
+        <main className="flex-1 min-w-0 mobile-main-pad">{children}</main>
 
         {/* Quiet desktop/tablet footer */}
         <footer className="hidden lg:block border-t border-[var(--border-hairline)] py-4 px-8 text-xs text-[var(--text-muted)]">
           <div className="app-page-container flex flex-wrap items-center justify-between gap-4">
-            <span>دانانما — فضای مطالعه و آزمون اطلاعات عمومی</span>
+            <span>
+              {BRAND_NAME} — {BRAND_SUBTITLE}
+            </span>
             <span className="tabular-nums">
               {formatPersianNumber(questionCount)} پرسش فعال · نسخه پایگاه {formatPersianNumber(schemaVersion)}
             </span>
@@ -514,42 +550,44 @@ export const AppShell: React.FC<AppShellProps> = ({
         </footer>
       </div>
 
-      {/* Mobile fixed bottom navigation bar (h-14 = 56px, total sticky <= 15% of viewport) */}
+      {/* Mobile fixed bottom navigation bar (h-14 = 56px + safe-area inset) */}
       <nav
         aria-label="ناوبری پایین صفحه"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md grid grid-cols-5 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 pb-safe border-t border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md"
       >
-        {mobilePrimaryItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleNavigate(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
-                active ? 'text-[var(--accent-ink)]' : 'text-[var(--text-muted)]'
-              }`}
-            >
-              <Icon className="w-[19px] h-[19px]" aria-hidden="true" />
-              <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setIsMobileMenuOpen(true)}
-          aria-expanded={isMobileMenuOpen}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
-            isSecondaryActive || isMobileMenuOpen
-              ? 'text-[var(--accent-ink)]'
-              : 'text-[var(--text-muted)]'
-          }`}
-        >
-          <Menu className="w-[19px] h-[19px]" aria-hidden="true" />
-          <span>بیشتر</span>
-        </button>
+        <div className="h-14 grid grid-cols-5 items-center px-1">
+          {mobilePrimaryItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 cursor-pointer ${
+                  active ? 'text-[var(--accent-ink)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <Icon className="w-[19px] h-[19px]" aria-hidden="true" />
+                <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen(true)}
+            aria-expanded={isMobileMenuOpen}
+            className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 cursor-pointer ${
+              isSecondaryActive || isMobileMenuOpen
+                ? 'text-[var(--accent-ink)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Menu className="w-[19px] h-[19px]" aria-hidden="true" />
+            <span>بیشتر</span>
+          </button>
+        </div>
       </nav>
 
       {/* Mobile "More" bottom sheet drawer */}
@@ -571,114 +609,120 @@ export const AppShell: React.FC<AppShellProps> = ({
               animate={{y: 0}}
               exit={{y: '100%'}}
               transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-              className="relative w-full rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 pt-3 pb-6 space-y-4 shadow-[var(--popover-shadow)]"
+              className="relative w-full max-h-[85dvh] flex flex-col rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--popover-shadow)] pb-safe"
             >
-              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]/40 mx-auto" aria-hidden="true" />
-
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('profile')}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-right cursor-pointer"
-                >
-                  <span
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-                    style={{backgroundColor: activeProfile.avatarColor}}
-                    aria-hidden="true"
+              <div className="shrink-0 px-4 pt-3 pb-3 border-b border-[var(--border-hairline)] space-y-3">
+                <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]/40 mx-auto" aria-hidden="true" />
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('profile')}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-right cursor-pointer min-h-[44px]"
                   >
-                    {getProfileInitials(activeProfile.displayName)}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                      {activeProfile.displayName}
-                    </p>
-                    <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                      {formatPersianNumber(activeProfile.totalScore)} امتیاز ·{' '}
-                      {formatPersianNumber(activeProfile.totalAnswered)} پاسخ
-                    </p>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  aria-label="بستن"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('profile')}
-                  className={`flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors cursor-pointer ${
-                    activeView === 'profile'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <User className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>پروفایل و سابقه شخصی</span>
-                </button>
-                {mobileSecondaryItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeView === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleNavigate(item.id)}
-                      className={`flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                      }`}
+                    <span
+                      className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                      style={{backgroundColor: activeProfile.avatarColor}}
+                      aria-hidden="true"
                     >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onOpenCommandPalette();
-                  }}
-                  className="flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
-                >
-                  <FolderKanban className="w-4 h-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-                  <span>جستجوی سریع در سوالات</span>
-                </button>
-              </div>
-
-              <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
-                <p className="text-xs font-medium text-[var(--text-muted)]">تم نمایش</p>
-                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1">
-                  {THEME_OPTIONS.map((opt) => {
-                    const active = theme === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeTheme(opt.id)}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-[var(--card-shadow)]'
-                            : 'text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {renderThemeIcon(opt.id)}
-                        <span>{opt.shortLabel}</span>
-                      </button>
-                    );
-                  })}
+                      {getProfileInitials(activeProfile.displayName)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {activeProfile.displayName}
+                      </p>
+                      <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                        {formatPersianNumber(activeProfile.totalScore)} امتیاز ·{' '}
+                        {formatPersianNumber(activeProfile.totalAnswered)} پاسخ
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="w-10 h-10 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
+                    aria-label="بستن"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
 
-              <div className="sm:hidden pt-1">
-                <PWAInstallButton onInstalledFallbackClick={() => handleNavigate('curate')} />
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 space-y-4">
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('profile')}
+                    className={`flex items-center gap-3 min-h-[48px] rounded-xl px-3.5 py-3 text-sm font-medium transition-colors cursor-pointer ${
+                      activeView === 'profile'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>پروفایل و سابقه شخصی</span>
+                  </button>
+                  {mobileSecondaryItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleNavigate(item.id)}
+                        className={`flex items-center gap-3 min-h-[48px] rounded-xl px-3.5 py-3 text-sm font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onOpenCommandPalette();
+                    }}
+                    className="flex items-center gap-3 min-h-[48px] rounded-xl px-3.5 py-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                  >
+                    <FolderKanban className="w-4 h-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+                    <span>جستجوی سریع در سوالات</span>
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
+                  <p className="text-xs font-medium text-[var(--text-muted)]">تم نمایش</p>
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1">
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = theme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeTheme(opt.id)}
+                          className={`min-h-[42px] flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-[var(--card-shadow)]'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {renderThemeIcon(opt.id)}
+                          <span>{opt.shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="sm:hidden pb-2">
+                  <PWAInstallButton
+                    variant="mobile"
+                    onInstalledFallbackClick={() => handleNavigate('curate')}
+                  />
+                </div>
               </div>
             </motion.div>
           </div>

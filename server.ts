@@ -9,6 +9,7 @@ import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
 import {
   createServerBackup,
   deleteServerBackup,
+  exchangeServerLearningSync,
   exchangeServerSync,
   exportServerSnapshot,
   getServerSyncInfo,
@@ -24,6 +25,13 @@ import {
   hasDuplicateInternalOptions,
   normalizeQuestionHash,
 } from './src/utils/deduplication';
+import {generateMathLogicQuestions} from './src/utils/mathProblemGenerator';
+import {sanitizeQuestionMedia} from './src/utils/media';
+import {
+  evaluateQuestionQuality,
+  QUALITY_ISSUE_LABELS,
+} from './src/utils/questionQuality';
+import type {QuestionMedia} from './src/types/knowledge';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -105,6 +113,51 @@ interface CuratedQuestionOut {
   sourceUrl?: string;
   curatedBy: string;
   difficulty: string;
+  media?: QuestionMedia;
+}
+
+const MATH_CATEGORY = 'ریاضیات و منطق';
+
+interface QualityFilterSummary {
+  passed: CuratedQuestionOut[];
+  rejectedCount: number;
+  rejectionReasons: Record<string, number>;
+}
+
+function filterByQualityGate(candidates: CuratedQuestionOut[]): QualityFilterSummary {
+  const passed: CuratedQuestionOut[] = [];
+  const rejectionReasons: Record<string, number> = {};
+  let rejectedCount = 0;
+
+  for (const q of candidates) {
+    const evaluation = evaluateQuestionQuality(q, {
+      strictExplanation: true,
+      strictOptionBalance: true,
+    });
+    if (!evaluation.isValid) {
+      rejectedCount += 1;
+      const primaryCode = evaluation.fatalCodes[0] ?? evaluation.issues[0]?.code;
+      if (primaryCode) {
+        const label = QUALITY_ISSUE_LABELS[primaryCode];
+        rejectionReasons[label] = (rejectionReasons[label] ?? 0) + 1;
+      }
+      continue;
+    }
+    passed.push(q);
+  }
+
+  return {passed, rejectedCount, rejectionReasons};
+}
+
+function mergeRejectionReasons(
+  base: Record<string, number>,
+  extra: Record<string, number>
+): Record<string, number> {
+  const out = {...base};
+  for (const [k, v] of Object.entries(extra)) {
+    out[k] = (out[k] ?? 0) + v;
+  }
+  return out;
 }
 
 function getAiClient(): GoogleGenAI {
@@ -304,15 +357,22 @@ function normalizeModelQuestions(
     const srcUrl =
       sanitizeServerHttpUrl(q.sourceUrl) ?? sanitizeServerHttpUrl(fallbackSources[0]?.uri);
 
+    const rawFormula =
+      typeof q.formulaLatex === 'string' && q.formulaLatex.trim().length > 0
+        ? q.formulaLatex.trim()
+        : q.media && typeof q.media === 'object' && typeof (q.media as Record<string, unknown>).formulaLatex === 'string'
+          ? String((q.media as Record<string, unknown>).formulaLatex).trim()
+          : undefined;
+    const media = sanitizeQuestionMedia(
+      rawFormula ? {formulaLatex: rawFormula} : q.media
+    );
+
     results.push({
       category: cat,
       questionText: qText,
       options: shuffled.options,
       correctIndex: shuffled.correctIndex,
-      explanation:
-        typeof q.explanation === 'string' && q.explanation.trim().length > 0
-          ? q.explanation.trim()
-          : 'توضیح تکمیلی برای این سوال ثبت شده است.',
+      explanation: typeof q.explanation === 'string' ? q.explanation.trim() : '',
       sourceName:
         typeof q.sourceName === 'string' && q.sourceName.trim().length > 0
           ? q.sourceName.trim()
@@ -320,6 +380,7 @@ function normalizeModelQuestions(
       sourceUrl: srcUrl,
       curatedBy: curatedByLabel,
       difficulty: diff,
+      media,
     });
   }
 
@@ -357,17 +418,27 @@ async function curateWithGeminiHydrogenSearchSingle(params: {
       ? `\nاز تکرار سوالات مشابه موارد زیر پرهیز کن:\n- ${params.excludeHints.slice(0, 30).join('\n- ')}`
       : '';
 
-  const prompt = `با جستجو در منابع معتبر وب، دقیقاً ${params.count} سوال چهارگزینه‌ای اطلاعات عمومی در دسته «${targetCategory}» ${topicClause} طراحی کن.
-${diffClause}${angleClause}
+  const mathClause =
+    params.category === MATH_CATEGORY
+      ? '\nقواعد ویژه ریاضیات و منطق: فقط مسائل واقعی عددی، منطقی، هندسی و مفهومی طراحی کن؛ پاسخ محاسبات را قبل از خروجی راستی‌آزمایی کن، فرمول اصلی را در فیلد formulaLatex (قالب LaTeX با ارقام انگلیسی) قرار بده و توضیح را به‌صورت راه‌حل گام‌به‌گام فارسی بنویس.'
+      : '';
+
+  const prompt = `با جستجو در منابع معتبر وب، دقیقاً ${params.count} سوال چهارگزینه‌ای استاندارد و کامل اطلاعات عمومی در دسته «${targetCategory}» ${topicClause} طراحی کن.
+${diffClause}${angleClause}${mathClause}
+قواعد سخت‌گیرانه کیفیت:
+- به هیچ عنوان سوال جای‌خالی (___ یا «جای خالی» یا نقطه‌چین) نساز؛ صورت سوال باید یک پرسش کامل و روشن فارسی باشد.
+- هر ۴ گزینه باید کاملاً یکتا، هم‌قالب، هم‌سطح و تقریباً هم‌طول باشند و از گزینه‌های کلیشه‌ای مثل «همه موارد» یا «هیچ‌کدام» استفاده نکن.
+- پاسخ صحیح را پیش از خروجی راستی‌آزمایی کن و توضیح آموزشی دقیق (حداقل ۲ جمله) بنویس.
 خروجی را فقط به‌صورت یک JSON معتبر با ساختار زیر برگردان (بدون هیچ متن اضافه‌ای خارج از JSON):
 {
   "questions": [
     {
       "category": "یکی از: ${CATEGORIES.join(' | ')}",
-      "questionText": "متن کامل سوال به فارسی",
+      "questionText": "متن کامل سوال به فارسی بدون جای‌خالی",
       "options": ["گزینه ۱", "گزینه ۲", "گزینه ۳", "گزینه ۴"],
       "correctIndex": 0,
-      "explanation": "توضیح دانشنامه‌ای کوتاه در ۲ جمله",
+      "explanation": "توضیح دانشنامه‌ای دقیق یا راه‌حل گام‌به‌گام",
+      "formulaLatex": "فرمول LaTeX اختیاری فقط برای سوالات ریاضی/علمی",
       "sourceName": "نام منبع معتبر",
       "sourceUrl": "آدرس اینترنتی منبع",
       "difficulty": "یکی از ۱۰ سطح: سطح ۱ | سطح ۲ | سطح ۳ | سطح ۴ | سطح ۵ | سطح ۶ | سطح ۷ | سطح ۸ | سطح ۹ | سطح ۱۰"
@@ -381,7 +452,7 @@ ${diffClause}${angleClause}
     contents: prompt,
     config: {
       systemInstruction:
-        'تو یک سردبیر دانشنامه فارسی هستی. فقط JSON معتبر برگردان و حقایق را با جستجوی وب راستی‌آزمایی کن.',
+        'تو یک سردبیر دانشنامه و طراح آزمون استاندارد فارسی هستی. هرگز سوال جای‌خالی (___) یا گزینه تکراری/نامتعادل ننویس. فقط JSON معتبر برگردان و حقایق و محاسبات را راستی‌آزمایی کن.',
       tools: [{googleSearch: {}}],
       thinkingConfig: {thinkingLevel: ThinkingLevel.LOW},
     },
@@ -492,15 +563,23 @@ async function curateWithGeminiFlashLiteSingle(params: {
     ? `\nبر اساس این اطلاعات مستندِ گردآوری‌شده سوالات را طراحی کن:\n${params.contextNotes}`
     : '';
 
+  const mathClause =
+    params.category === MATH_CATEGORY
+      ? '\nقواعد ویژه ریاضیات و منطق: مسائل واقعی عددی، منطقی، هندسی و مفهومی بساز؛ پاسخ را دقیق محاسبه و راستی‌آزمایی کن، فرمول اصلی را در فیلد formulaLatex (با ارقام انگلیسی) بنویس و توضیح را به‌صورت راه‌حل گام‌به‌گام فارسی ارائه بده.'
+      : '';
+
   const response = await ai.models.generateContent({
     model: 'gemini-3.5-flash-lite',
-    contents: `دقیقاً ${params.count} سوال چهارگزینه‌ای دقیق، مستند و جذاب اطلاعات عمومی به فارسی برای دسته «${targetCategory}» ${topicClause} بساز.
-${diffClause}${angleClause}
+    contents: `دقیقاً ${params.count} سوال چهارگزینه‌ای دقیق، استاندارد و کامل به فارسی برای دسته «${targetCategory}» ${topicClause} بساز.
+${diffClause}${angleClause}${mathClause}
 مقدار difficulty برای هر سوال باید دقیقاً یکی از «سطح ۱» تا «سطح ۱۰» باشد.
-هر سوال ۴ گزینه متمایز، یک پاسخ صحیح قطعی (correctIndex بین 0 تا 3 با پراکندگی تصادفی بین 0، 1، 2 و 3)، توضیح دانشنامه‌ای کوتاه و نام منبع معتبر علمی/تاریخی داشته باشد.${contextBlock}${excludeSection}`,
+قواعد کیفیت الزامی:
+- به هیچ عنوان سوال جای‌خالی (___ یا «جای خالی» یا نقطه‌چین) نساز؛ صورت سوال باید یک جمله پرسشی کامل و روشن باشد.
+- هر ۴ گزینه کاملاً متمایز، منطقی، هم‌قالب و از نظر طول متوازن باشند و از گزینه‌هایی مانند «همه موارد» یا «هیچ‌کدام» پرهیز کن.
+- یک پاسخ صحیح قطعی و راستی‌آزمایی‌شده (correctIndex بین 0 تا 3 با پراکندگی تصادفی)، توضیح آموزشی کامل و نام منبع معتبر بنویس.${contextBlock}${excludeSection}`,
     config: {
       systemInstruction:
-        'تو طراح آزمون اطلاعات عمومی و سردبیر دانشنامه فارسی هستی. تمامی گزینه‌های انحرافی باید معقول و هم‌سطح باشند و موقعیت پاسخ صحیح بین گزینه‌ها متنوع باشد.',
+        'تو طراح آزمون استاندارد و سردبیر دانشنامه فارسی هستی. هرگز سوال جای‌خالی (___) یا ناقص تولید نکن. تمامی گزینه‌های انحرافی باید معقول، یکتا و هم‌سطح باشند و موقعیت پاسخ صحیح بین گزینه‌ها متنوع باشد.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -515,6 +594,7 @@ ${diffClause}${angleClause}
                 options: {type: Type.ARRAY, items: {type: Type.STRING}},
                 correctIndex: {type: Type.INTEGER},
                 explanation: {type: Type.STRING},
+                formulaLatex: {type: Type.STRING},
                 sourceName: {type: Type.STRING},
                 sourceUrl: {type: Type.STRING},
                 difficulty: {type: Type.STRING},
@@ -791,53 +871,93 @@ async function fetchPersianWikipediaSummaries(
   return summaries.slice(0, needed);
 }
 
-function maskArticleTitleInExtract(extract: string, title: string): string {
+/**
+ * Builds a clean, complete descriptive clause from a Wikipedia lead sentence
+ * WITHOUT ever emitting fill-in-the-blank markers (`___` or "جای خالی").
+ * Returns null if the article cannot produce a clear, non-leaking conceptual prompt.
+ */
+function buildCleanWikiDefinition(extract: string, title: string): string | null {
   const cleanTitle = title.replace(/\s*\(.*?\)\s*/g, '').trim();
+  if (!cleanTitle || cleanTitle.length < 2) return null;
+
   const sentences = extract
     .split(/[.!؟\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 22);
-  let clue = sentences[0] || extract.slice(0, 200);
-  if (clue.length < 45 && sentences[1]) {
-    clue = `${clue}. ${sentences[1]}`;
-  }
-  if (!cleanTitle || cleanTitle.length < 2) return clue;
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 28 && !s.includes('___'));
+  if (sentences.length === 0) return null;
+
+  let first = sentences[0].replace(/\s*\([^)]{0,90}\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const escaped = cleanTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  clue = clue.replace(new RegExp(escaped, 'gi'), '___');
-  // Also mask multi-word title subparts if whole title didn't appear
-  const words = cleanTitle.split(/\s+/).filter((w) => w.length >= 4);
-  if (!clue.includes('___') && words.length >= 2) {
-    for (const w of words) {
-      const escW = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      clue = clue.replace(new RegExp(escW, 'g'), '___');
-    }
+
+  // Prefer extracting the predicate cleanly after the leading subject:
+  // e.g. "تخت جمشید پایتخت تشریفاتی شاهنشاهی هخامنشی بود" -> "پایتخت تشریفاتی شاهنشاهی هخامنشی بود"
+  const leadingPattern = new RegExp(`^(?:(?:یک|این)\\s+)?${escaped}(?:\\s+(?:یا|به\\s+معنی)[^،,]{2,40})?\\s+(.+)$`, 'i');
+  const leadMatch = first.match(leadingPattern);
+  let predicate = leadMatch ? leadMatch[1].trim() : '';
+
+  if (!predicate || predicate.length < 26) {
+    return null;
   }
-  return clue.slice(0, 240);
+
+  // Strip trailing half-words / dangling punctuation
+  predicate = predicate.replace(/[-–—،,;:\s]+$/, '').trim();
+  if (predicate.length < 26 || predicate.length > 220) {
+    return null;
+  }
+
+  // Reject if the title (or its main distinguishing word) still appears inside the predicate
+  if (new RegExp(escaped, 'i').test(predicate)) {
+    return null;
+  }
+  const titleWords = cleanTitle.split(/\s+/).filter((w) => w.length >= 5);
+  if (titleWords.some((w) => predicate.includes(w))) {
+    return null;
+  }
+
+  // Ensure the predicate reads cleanly as a complete Persian relative clause
+  predicate = predicate.replace(/^(?:که\s+|در\s+واقع\s+)/, '').trim();
+  if (!/(?:است|بود|شد|هستند|بودند|می‌شود|می‌باشد|باشد|دارد|دارند|کرد|ساخت|قرار\s+دارد|شناخته\s+می‌شود|نامیده\s+می‌شود|محسوب\s+می‌شود)$/.test(predicate)) {
+    return null;
+  }
+
+  return predicate;
 }
 
 function pickSmartWikiDistractors(target: WikiSummary, pool: WikiSummary[]): string[] {
+  const targetNorm = normalizeQuestionHashServer(target.title);
   const sameCategory = pool.filter(
-    (a) => a.title !== target.title && a.inferredCategory === target.inferredCategory
+    (a) =>
+      a.title !== target.title &&
+      normalizeQuestionHashServer(a.title) !== targetNorm &&
+      a.inferredCategory === target.inferredCategory
   );
   const others = pool.filter(
-    (a) => a.title !== target.title && a.inferredCategory !== target.inferredCategory
+    (a) =>
+      a.title !== target.title &&
+      normalizeQuestionHashServer(a.title) !== targetNorm &&
+      a.inferredCategory !== target.inferredCategory
   );
-  const targetLen = target.title.length;
-  const scoreByLength = (a: WikiSummary) => Math.abs(a.title.length - targetLen) + Math.random() * 8;
+  const targetLen = Math.max(2, target.title.length);
+  const isComparableLength = (a: WikiSummary) => {
+    const ratio = Math.max(a.title.length, targetLen) / Math.max(1, Math.min(a.title.length, targetLen));
+    return ratio <= 2.8;
+  };
+  const scoreByLength = (a: WikiSummary) => Math.abs(a.title.length - targetLen) + Math.random() * 6;
 
   const ranked = [
+    ...sameCategory.filter(isComparableLength).sort((a, b) => scoreByLength(a) - scoreByLength(b)),
+    ...others.filter(isComparableLength).sort((a, b) => scoreByLength(a) - scoreByLength(b)),
     ...sameCategory.sort((a, b) => scoreByLength(a) - scoreByLength(b)),
-    ...others.sort((a, b) => scoreByLength(a) - scoreByLength(b)),
   ];
 
   const picked: string[] = [];
-  const seen = new Set<string>([target.title]);
+  const seen = new Set<string>([targetNorm]);
   for (const item of ranked) {
-    if (!seen.has(item.title)) {
-      seen.add(item.title);
-      picked.push(item.title);
-      if (picked.length === 3) break;
-    }
+    const norm = normalizeQuestionHashServer(item.title);
+    if (!norm || seen.has(norm) || item.title.includes('___')) continue;
+    seen.add(norm);
+    picked.push(item.title.trim());
+    if (picked.length === 3) break;
   }
   return picked;
 }
@@ -846,46 +966,51 @@ function buildDirectWikipediaQuestions(
   articles: WikiSummary[],
   params: {category: string; difficulty: string; count: number}
 ): CuratedQuestionOut[] {
+  // Never emit raw Wikipedia definition cards for Mathematics & Logic!
+  if (params.category === MATH_CATEGORY) {
+    return [];
+  }
+
   const questions: CuratedQuestionOut[] = [];
-  const limit = Math.min(params.count, articles.length);
-
-  for (let i = 0; i < limit; i += 1) {
+  for (let i = 0; i < articles.length && questions.length < params.count; i += 1) {
     const target = articles[i];
-    const distractors = pickSmartWikiDistractors(target, articles);
-    if (distractors.length < 3) continue;
-
-    const clue = maskArticleTitleInExtract(target.extract, target.title);
-    const shuffled = shuffleOptions(
-      [target.title, distractors[0], distractors[1], distractors[2]],
-      0
-    );
-
     const cat =
       params.category !== 'ALL' && CATEGORIES.includes(params.category as (typeof CATEGORIES)[number])
         ? params.category
         : target.inferredCategory;
 
-    const templateIdx = i % 4;
-    let questionText: string;
-    if (templateIdx === 0) {
-      questionText = `در حوزه «${cat}»، توصیف زیر اشاره به کدام گزینه دارد؟\n«${clue}»`;
-    } else if (templateIdx === 1) {
-      questionText = `عبارت دانشنامه‌ای زیر تعریف کدام یک از موارد زیر است؟\n«${clue}»`;
-    } else if (templateIdx === 2) {
-      questionText = `کدام عنوان با این شرح در دانشنامه ویکی‌پدیا مطابقت دارد؟\n«${clue}»`;
-    } else {
-      questionText = `بر اساس داده‌های دانشنامه‌ای، جای خالی (___) به کدام مورد اشاره می‌کند؟\n«${clue}»`;
+    if (cat === MATH_CATEGORY || target.inferredCategory === MATH_CATEGORY) {
+      continue;
     }
 
-    questions.push({
+    const predicate = buildCleanWikiDefinition(target.extract, target.title);
+    if (!predicate) continue;
+
+    const distractors = pickSmartWikiDistractors(target, articles);
+    if (distractors.length < 3) continue;
+
+    const shuffled = shuffleOptions(
+      [target.title, distractors[0], distractors[1], distractors[2]],
+      0
+    );
+
+    const templateIdx = questions.length % 3;
+    const questionText =
+      templateIdx === 0
+        ? `در حوزه «${cat}»، کدام گزینه ${predicate}؟`
+        : templateIdx === 1
+          ? `کدام مورد در «${cat}» با این تعریف مطابقت دارد که ${predicate}؟`
+          : `بر پایه منابع دانشنامه‌ای در موضوع «${cat}»، کدام گزینه را می‌توان چنین تعریف کرد: ${predicate}؟`;
+
+    const candidate: CuratedQuestionOut = {
       category: cat,
       questionText,
       options: shuffled.options,
       correctIndex: shuffled.correctIndex,
-      explanation: target.extract.slice(0, 340),
+      explanation: target.extract.slice(0, 360).trim(),
       sourceName: `ویکی‌پدیا فارسی — ${target.title}`,
       sourceUrl: target.url,
-      curatedBy: 'ویکی‌پدیا فارسی (مستقیم بدون مصرف سهمیه AI)',
+      curatedBy: 'ویکی‌پدیا فارسی (پرسش مفهومی استاندارد)',
       difficulty:
         params.difficulty !== 'ALL'
           ? normalizeServerSideDifficulty(params.difficulty)
@@ -895,7 +1020,11 @@ function buildDirectWikipediaQuestions(
                 Math.max(0, Math.floor((target.extract.length - 100) / 48) + (i % 2))
               )
             ],
-    });
+    };
+
+    if (evaluateQuestionQuality(candidate).isValid) {
+      questions.push(candidate);
+    }
   }
 
   return questions;
@@ -1262,7 +1391,28 @@ async function curateFromGlobalTrivia(params: {
   };
 }
 
-// Method 5: Turbo Bulk Multi-Source Pipeline — fires concurrent pipelines + server-side deduplication + zero-quota fallback top-up
+// Helper: Dedicated verified Math & Logic pipeline (zero blanks, real formulas & step-by-step explanations)
+function curateDeterministicMath(params: {
+  difficulty: string;
+  count: number;
+  excludeHashSet?: Set<string>;
+}) {
+  const generated = generateMathLogicQuestions({
+    count: params.count,
+    difficulty: params.difficulty,
+    excludeHashes: params.excludeHashSet,
+  });
+  return {
+    questions: generated.map((q) => ({
+      ...q,
+      sourceUrl: undefined,
+    })) as CuratedQuestionOut[],
+    groundingSources: [] as Array<{title: string; uri: string}>,
+    usedMethod: 'math-logic-engine',
+  };
+}
+
+// Method 5: Turbo Bulk Multi-Source Pipeline — fires concurrent pipelines + quality gate + server-side deduplication
 async function curateTurboBulk(params: {
   category: string;
   difficulty: string;
@@ -1273,10 +1423,7 @@ async function curateTurboBulk(params: {
 }) {
   const target = params.count;
   const hasKey = Boolean(process.env.GEMINI_API_KEY);
-
-  const flashCount = hasKey ? Math.max(4, Math.ceil(target * 0.45)) : 0;
-  const searchCount = hasKey ? Math.max(3, Math.ceil(target * 0.35)) : 0;
-  const wikiCount = Math.max(6, Math.ceil(target * 0.65));
+  const isMathTarget = params.category === MATH_CATEGORY;
 
   const tasks: Array<{
     name: string;
@@ -1287,43 +1434,74 @@ async function curateTurboBulk(params: {
     }>;
   }> = [];
 
-  if (hasKey && flashCount > 0) {
+  if (isMathTarget) {
+    // Combine verified deterministic parametric math problems with AI conceptual/word math problems
+    const deterministicCount = hasKey ? Math.max(3, Math.ceil(target * 0.6)) : target;
     tasks.push({
-      name: 'gemini-flash-lite',
-      promise: curateWithGeminiFlashLite({
+      name: 'math-logic-engine',
+      promise: Promise.resolve(
+        curateDeterministicMath({
+          difficulty: params.difficulty,
+          count: deterministicCount,
+          excludeHashSet: params.excludeHashSet,
+        })
+      ),
+    });
+    if (hasKey) {
+      tasks.push({
+        name: 'gemini-flash-lite',
+        promise: curateWithGeminiFlashLite({
+          category: MATH_CATEGORY,
+          difficulty: params.difficulty,
+          topic: params.topic,
+          count: Math.min(12, Math.max(3, Math.ceil(target * 0.55))),
+          excludeHints: params.excludeHints,
+        }),
+      });
+    }
+  } else {
+    const flashCount = hasKey ? Math.max(4, Math.ceil(target * 0.5)) : 0;
+    const searchCount = hasKey ? Math.max(3, Math.ceil(target * 0.35)) : 0;
+    const wikiCount = Math.max(8, Math.ceil(target * 0.85));
+
+    if (hasKey && flashCount > 0) {
+      tasks.push({
+        name: 'gemini-flash-lite',
+        promise: curateWithGeminiFlashLite({
+          category: params.category,
+          difficulty: params.difficulty,
+          topic: params.topic,
+          count: Math.min(12, flashCount),
+          excludeHints: params.excludeHints,
+        }),
+      });
+    }
+
+    if (hasKey && searchCount > 0) {
+      tasks.push({
+        name: 'gemini-hydrogen-search',
+        promise: curateWithGeminiHydrogenSearch({
+          category: params.category,
+          difficulty: params.difficulty,
+          topic: params.topic,
+          count: Math.min(10, searchCount),
+          excludeHints: params.excludeHints,
+        }),
+      });
+    }
+
+    tasks.push({
+      name: 'wikipedia-fa',
+      promise: curateFromWikipediaFa({
         category: params.category,
         difficulty: params.difficulty,
         topic: params.topic,
-        count: Math.min(12, flashCount),
+        count: wikiCount,
         excludeHints: params.excludeHints,
+        allowAiEnrichment: false,
       }),
     });
   }
-
-  if (hasKey && searchCount > 0) {
-    tasks.push({
-      name: 'gemini-hydrogen-search',
-      promise: curateWithGeminiHydrogenSearch({
-        category: params.category,
-        difficulty: params.difficulty,
-        topic: params.topic,
-        count: Math.min(10, searchCount),
-        excludeHints: params.excludeHints,
-      }),
-    });
-  }
-
-  tasks.push({
-    name: 'wikipedia-fa',
-    promise: curateFromWikipediaFa({
-      category: params.category,
-      difficulty: params.difficulty,
-      topic: params.topic,
-      count: wikiCount,
-      excludeHints: params.excludeHints,
-      allowAiEnrichment: false,
-    }),
-  });
 
   const settled = await Promise.allSettled(tasks.map((t) => t.promise));
 
@@ -1342,31 +1520,50 @@ async function curateTurboBulk(params: {
     }
   });
 
-  // Top up from zero-quota Wikipedia if deduplication or AI quota reduced count
-  let deduped = deduplicateQuestions(collected, params.excludeHashSet, target, params.excludeHints);
+  // Strict Quality Gate BEFORE deduplication
+  let qc = filterByQualityGate(collected);
+  let totalRejected = qc.rejectedCount;
+  let totalReasons = qc.rejectionReasons;
+
+  let deduped = deduplicateQuestions(qc.passed, params.excludeHashSet, target, params.excludeHints);
+
+  // Top up cleanly (never with blanks!)
   if (deduped.items.length < target) {
     try {
-      const topUpNeeded = Math.min(24, target - deduped.items.length + 4);
-      const topUp = await curateFromWikipediaFa({
-        category: params.category,
-        difficulty: params.difficulty,
-        topic: params.topic,
-        count: topUpNeeded,
-        allowAiEnrichment: false,
-      });
-      if (!usedMethods.includes('wikipedia-fa')) {
-        usedMethods.push('wikipedia-fa');
+      const topUpNeeded = Math.min(24, target - deduped.items.length + 6);
+      const topUp = isMathTarget
+        ? curateDeterministicMath({
+            difficulty: params.difficulty,
+            count: topUpNeeded,
+            excludeHashSet: new Set([
+              ...params.excludeHashSet,
+              ...deduped.items.map((x) => normalizeQuestionHashServer(x.questionText)),
+            ]),
+          })
+        : await curateFromWikipediaFa({
+            category: params.category,
+            difficulty: params.difficulty,
+            topic: params.topic,
+            count: topUpNeeded,
+            allowAiEnrichment: false,
+          });
+
+      if (!usedMethods.includes(topUp.usedMethod)) {
+        usedMethods.push(topUp.usedMethod);
       }
-      collected.push(...topUp.questions);
+      const topUpQc = filterByQualityGate(topUp.questions);
+      totalRejected += topUpQc.rejectedCount;
+      totalReasons = mergeRejectionReasons(totalReasons, topUpQc.rejectionReasons);
+      const nextPassed = [...qc.passed, ...topUpQc.passed];
       allSources.push(...topUp.groundingSources);
-      deduped = deduplicateQuestions(collected, params.excludeHashSet, target, params.excludeHints);
+      deduped = deduplicateQuestions(nextPassed, params.excludeHashSet, target, params.excludeHints);
     } catch {
       // keep what we already gathered
     }
   }
 
   if (deduped.items.length === 0) {
-    throw new Error('دریافت سوال جدید غیرتکراری در این نوبت ممکن نشد.');
+    throw new Error('سوال استاندارد و غیرتکراری در این نوبت پیدا نشد؛ لطفاً محور یا روش دیگری امتحان کنید.');
   }
 
   const uniqueSources = Array.from(
@@ -1380,6 +1577,8 @@ async function curateTurboBulk(params: {
     usedMethods,
     quotaHit,
     duplicatesFilteredOnServer: deduped.filteredCount,
+    qualityRejectedCount: totalRejected,
+    qualityRejectionReasons: totalReasons,
   };
 }
 
@@ -1406,6 +1605,8 @@ async function runMultiMethodCuration(params: {
     return curateTurboBulk({...params, excludeHashSet});
   }
 
+  const isMathTarget = params.category === MATH_CATEGORY;
+
   let rawResult: {
     questions: CuratedQuestionOut[];
     groundingSources: Array<{title: string; uri: string}>;
@@ -1420,26 +1621,51 @@ async function runMultiMethodCuration(params: {
   } else if (params.method === 'gemini-flash-lite') {
     rawResult = await curateWithGeminiFlashLite(params);
   } else if (params.method === 'wikipedia-fa') {
-    rawResult = await curateFromWikipediaFa({
-      ...params,
-      allowAiEnrichment: !params.preferDirectWiki,
-    });
+    if (isMathTarget) {
+      // Never pull raw encyclopedic cloze templates for Mathematics & Logic
+      rawResult = {
+        ...curateDeterministicMath({
+          difficulty: params.difficulty,
+          count: params.count,
+          excludeHashSet,
+        }),
+        usedMethods: ['math-logic-engine'],
+      };
+    } else {
+      rawResult = await curateFromWikipediaFa({
+        ...params,
+        allowAiEnrichment: !params.preferDirectWiki,
+      });
+    }
   } else if (params.method === 'global-trivia') {
     rawResult = await curateFromGlobalTrivia({
       ...params,
       preferPersianOnly: params.preferPersianOnly ?? false,
     });
   } else {
-    // 'auto-smart': rotate & fallback across free AI models and Persian Wikipedia
+    // 'auto-smart': rotate & fallback across free AI models and verified sources
     const attempts: Array<() => Promise<{
       questions: CuratedQuestionOut[];
       groundingSources: Array<{title: string; uri: string}>;
       usedMethod: string;
-    }>> = [
-      () => curateWithGeminiFlashLite(params),
-      () => curateWithGeminiHydrogenSearch(params),
-      () => curateFromWikipediaFa({...params, allowAiEnrichment: false}),
-    ];
+    }>> = isMathTarget
+      ? [
+          () => curateWithGeminiFlashLite(params),
+          () => curateWithGeminiHydrogenSearch(params),
+          () =>
+            Promise.resolve(
+              curateDeterministicMath({
+                difficulty: params.difficulty,
+                count: params.count,
+                excludeHashSet,
+              })
+            ),
+        ]
+      : [
+          () => curateWithGeminiFlashLite(params),
+          () => curateWithGeminiHydrogenSearch(params),
+          () => curateFromWikipediaFa({...params, allowAiEnrichment: false}),
+        ];
 
     let lastError: unknown;
     let succeeded:
@@ -1466,16 +1692,44 @@ async function runMultiMethodCuration(params: {
     rawResult = {...succeeded, quotaHit, usedMethods: [succeeded.usedMethod]};
   }
 
-  const deduped = deduplicateQuestions(
-    rawResult.questions,
+  let qc = filterByQualityGate(rawResult.questions);
+  let totalRejected = qc.rejectedCount;
+  let totalReasons = qc.rejectionReasons;
+
+  let deduped = deduplicateQuestions(
+    qc.passed,
     excludeHashSet,
     params.count,
     params.excludeHints
   );
+
+  // If math quality gate rejected AI drafts, safely top up with verified deterministic problems
+  if (isMathTarget && deduped.items.length < params.count) {
+    const mathTopUp = curateDeterministicMath({
+      difficulty: params.difficulty,
+      count: params.count - deduped.items.length + 2,
+      excludeHashSet: new Set([
+        ...excludeHashSet,
+        ...deduped.items.map((x) => normalizeQuestionHashServer(x.questionText)),
+      ]),
+    });
+    const topUpQc = filterByQualityGate(mathTopUp.questions);
+    totalRejected += topUpQc.rejectedCount;
+    totalReasons = mergeRejectionReasons(totalReasons, topUpQc.rejectionReasons);
+    deduped = deduplicateQuestions(
+      [...qc.passed, ...topUpQc.passed],
+      excludeHashSet,
+      params.count,
+      params.excludeHints
+    );
+  }
+
   return {
     ...rawResult,
     questions: deduped.items,
     duplicatesFilteredOnServer: deduped.filteredCount,
+    qualityRejectedCount: totalRejected,
+    qualityRejectionReasons: totalReasons,
   };
 }
 
@@ -1655,6 +1909,21 @@ async function startServer() {
     }
   });
 
+  app.post('/api/sync/learning/exchange', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const since =
+        typeof body.since === 'string' && body.since.trim() ? body.since.trim() : null;
+      const bundle = body.bundle && typeof body.bundle === 'object' ? body.bundle : {};
+      const result = await exchangeServerLearningSync({since, bundle});
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطا در همگام‌سازی داده‌های مطالعه',
+      });
+    }
+  });
+
   app.get('/api/sync/export', async (_req, res) => {
     try {
       const snapshot = await exportServerSnapshot();
@@ -1780,7 +2049,14 @@ async function startServer() {
   app.post('/api/questions/analyze', analyzeRateLimiter, async (req, res) => {
     try {
       const body = req.body ?? {};
-      const mode = body.mode === 'fact-check' ? 'fact-check' : 'explain';
+      const mode =
+        body.mode === 'fact-check'
+          ? 'fact-check'
+          : body.mode === 'hint'
+            ? 'hint'
+            : body.mode === 'deep-breakdown'
+              ? 'deep-breakdown'
+              : 'explain';
       const questionText =
         typeof body.questionText === 'string' ? body.questionText.trim().slice(0, 2000) : '';
       const options = Array.isArray(body.options)
@@ -1802,6 +2078,95 @@ async function startServer() {
       }
 
       const ai = getAiClient();
+
+      if (mode === 'hint') {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          system_instruction:
+            'تو راهنمای آموزشی فارسی هستی. یک تلمیح کوتاه (حداکثر ۲ جمله) برای کمک به تفکر کاربر بنویس. به هیچ عنوان نام، شماره یا متن گزینه صحیح را فاش نکن.',
+          input: `سوال: ${questionText}\nگزینه‌ها:\n0: ${options[0]}\n1: ${options[1]}\n2: ${options[2]}\n3: ${options[3]}\nگزینه درست (فقط برای راهنمایی هوشمند، هرگز لو نده): ${correctIndex}`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                hint: {type: 'string'},
+              },
+              required: ['hint'],
+            },
+          },
+        });
+        const parsed = JSON.parse((interaction.output_text ?? '{}').trim()) as {hint?: string};
+        const hint = typeof parsed.hint === 'string' ? parsed.hint.trim() : '';
+        if (!hint) {
+          res.status(502).json({error: 'تلمیح معتبری از سرویس هوش مصنوعی دریافت نشد.'});
+          return;
+        }
+        res.json({mode: 'hint', hint});
+        return;
+      }
+
+      if (mode === 'deep-breakdown') {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          system_instruction:
+            'تو مدرس و ویراستار علمی دانشنامه فارسی هستی. پاسخ دقیق، کوتاه و آموزشی بده و برای تک‌تک چهار گزینه (اندیس 0 تا 3) در یک جمله کوتاه توضیح بده چرا درست یا نادرست است.',
+          input: `سوال: ${questionText}\nگزینه‌ها:\n0: ${options[0]}\n1: ${options[1]}\n2: ${options[2]}\n3: ${options[3]}\nاندیس گزینه صحیح: ${correctIndex}\nتوضیح فعلی: ${explanation || 'ندارد'}`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                deepNote: {type: 'string'},
+                memoryTip: {type: 'string'},
+                optionReasons: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      index: {type: 'integer'},
+                      reason: {type: 'string'},
+                    },
+                    required: ['index', 'reason'],
+                  },
+                },
+              },
+              required: ['deepNote', 'memoryTip', 'optionReasons'],
+            },
+          },
+        });
+        const parsed = JSON.parse((interaction.output_text ?? '{}').trim()) as {
+          deepNote?: string;
+          memoryTip?: string;
+          optionReasons?: Array<{index?: number; reason?: string}>;
+        };
+        const optionReasons = Array.isArray(parsed.optionReasons)
+          ? parsed.optionReasons
+              .filter(
+                (item): item is {index: number; reason: string} =>
+                  Boolean(item) &&
+                  typeof item.index === 'number' &&
+                  Number.isInteger(item.index) &&
+                  item.index >= 0 &&
+                  item.index <= 3 &&
+                  typeof item.reason === 'string' &&
+                  item.reason.trim().length > 0
+              )
+              .map((item) => ({index: item.index, reason: item.reason.trim().slice(0, 400)}))
+          : [];
+        res.json({
+          mode: 'deep-breakdown',
+          deepNote:
+            (typeof parsed.deepNote === 'string' && parsed.deepNote.trim()) || explanation,
+          memoryTip: typeof parsed.memoryTip === 'string' ? parsed.memoryTip.trim() : '',
+          optionReasons,
+        });
+        return;
+      }
 
       if (mode === 'fact-check') {
         const prompt = `سوال زیر و پاسخ علامت‌گذاری‌شده را با جستجوی وب راستی‌آزمایی کن:

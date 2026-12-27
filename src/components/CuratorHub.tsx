@@ -12,6 +12,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Square,
   Trash2,
   Zap,
@@ -46,9 +47,12 @@ import {
   sanitizeHttpUrl,
 } from '../utils/importExport';
 import {sanitizeQuestionMedia} from '../utils/media';
+import {hasBlankPlaceholder} from '../utils/questionQuality';
 import {DifficultyBadge} from './DifficultyBadge';
+import {QualityAuditPanel} from './QualityAuditPanel';
 import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionMediaEditor} from './QuestionMediaEditor';
+import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
 interface CurationCallResult {
   added: KnowledgeQuestion[];
@@ -57,6 +61,8 @@ interface CurationCallResult {
   usedMethods?: string[];
   quotaHit?: boolean;
   duplicatesFilteredOnServer?: number;
+  qualityRejectedCount?: number;
+  qualityRejectionReasons?: Record<string, number>;
 }
 
 interface CuratorHubProps {
@@ -83,10 +89,12 @@ interface CuratorHubProps {
     skippedSimilar?: number;
   }>;
   onToggleAutoCurate: (enabled: boolean) => Promise<void>;
+  onDeleteQuestionsBulk?: (questionIds: string[]) => Promise<number>;
+  onEditQuestion?: (question: KnowledgeQuestion) => void;
   onNavigateBackup?: () => void;
 }
 
-type CuratorTab = 'web' | 'bulk' | 'manual' | 'import';
+type CuratorTab = 'web' | 'bulk' | 'manual' | 'import' | 'audit';
 
 const METHOD_OPTIONS: Array<{value: CurationMethod; label: string; hint: string}> = [
   {
@@ -137,6 +145,8 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   onCurateFromWeb,
   onAddManualQuestions,
   onToggleAutoCurate,
+  onDeleteQuestionsBulk,
+  onEditQuestion,
   onNavigateBackup,
 }) => {
   const isOnline = useOnlineStatus();
@@ -167,6 +177,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const [bulkAddedList, setBulkAddedList] = useState<KnowledgeQuestion[]>([]);
   const [bulkAddedCount, setBulkAddedCount] = useState(0);
   const [bulkSkippedCount, setBulkSkippedCount] = useState(0);
+  const [bulkQualityRejectedCount, setBulkQualityRejectedCount] = useState(0);
   const [bulkWavesDone, setBulkWavesDone] = useState(0);
   const [bulkElapsedSec, setBulkElapsedSec] = useState(0);
   const [bulkStatusText, setBulkStatusText] = useState<string | null>(null);
@@ -224,6 +235,12 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
   const mHasDuplicateOptions = useMemo(
     () => hasDuplicateInternalOptions(mOptions),
     [mOptions]
+  );
+
+  const mHasBlankMarker = useMemo(
+    () =>
+      hasBlankPlaceholder(mQuestionText) || mOptions.some((o) => hasBlankPlaceholder(o)),
+    [mQuestionText, mOptions]
   );
 
   const mDuplicateCheck = useMemo(() => {
@@ -310,6 +327,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
     setBulkAddedList([]);
     setBulkAddedCount(0);
     setBulkSkippedCount(0);
+    setBulkQualityRejectedCount(0);
     setBulkWavesDone(0);
     setBulkElapsedSec(0);
     setBulkError(null);
@@ -326,6 +344,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
     const sessionExtraHashes = new Set<string>();
     let totalAdded = 0;
     let totalSkipped = 0;
+    let totalQualityRejected = 0;
     let waveIdx = 0;
     let quotaExhaustedInSession = false;
     let consecutiveEmptyRounds = 0;
@@ -369,6 +388,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             }
             totalAdded += res.added.length;
             totalSkipped += res.skippedDuplicates + (res.duplicatesFilteredOnServer ?? 0);
+            totalQualityRejected += res.qualityRejectedCount ?? 0;
 
             if (res.quotaHit && !quotaExhaustedInSession && bulkStrategy !== CurationMethod.WikipediaFa) {
               quotaExhaustedInSession = true;
@@ -379,6 +399,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
 
             setBulkAddedCount(totalAdded);
             setBulkSkippedCount(totalSkipped);
+            setBulkQualityRejectedCount(totalQualityRejected);
             setBulkWavesDone((prev) => prev + 1);
             if (res.added.length > 0) {
               setBulkAddedList((prev) => [...res.added, ...prev].slice(0, 24));
@@ -462,6 +483,13 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
       setManualMessage({
         type: 'err',
         text: 'دو یا چند گزینه یکسان هستند؛ هر چهار گزینه باید کاملاً متفاوت باشند.',
+      });
+      return;
+    }
+    if (mHasBlankMarker) {
+      setManualMessage({
+        type: 'err',
+        text: 'استفاده از جای‌خالی (___ یا «جای خالی») مجاز نیست؛ لطفاً صورت سوال را کامل و مفهومی بنویسید.',
       });
       return;
     }
@@ -758,6 +786,18 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
           <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
           <span>ورود از فایل JSON / CSV</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('audit')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'audit'
+              ? 'bg-[var(--bg-surface)] text-[var(--accent-ink)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>پایش و پاکسازی کیفیت</span>
+        </button>
       </div>
 
       {/* Tab Content */}
@@ -835,6 +875,15 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                 {selectedMethodInfo.hint}
               </p>
+            )}
+
+            {webCategory === QuestionCategory.MathLogic && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-[var(--accent-ink)]/30 bg-[var(--accent-soft)] px-4 py-3 text-xs text-[var(--text-primary)] leading-relaxed">
+                <ShieldCheck className="w-4 h-4 shrink-0 text-[var(--accent-ink)] mt-0.5" aria-hidden="true" />
+                <span>
+                  برای دسته‌بندی <strong>«ریاضیات و منطق»</strong> هیچ سوال جای‌خالی (<span dir="ltr">___</span>) یا تعریف خام دانشنامه‌ای تولید نمی‌شود؛ تمام سوالات به‌صورت مسائل واقعی عددی، هندسی، منطقی و مفهومی همراه با فرمول ریاضی، گزینه‌های هم‌تراز و راه‌حل گام‌به‌گام تاییدشده ساخته می‌شوند.
+                </span>
+              </div>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
@@ -915,20 +964,43 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 <div className="flex items-center gap-2 text-sm font-semibold text-[var(--success-ink)]">
                   <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                   <span>
-                    {formatPersianNumber(curateResult.added.length)} سوال جدید گردآوری و برای همیشه در دیتابیس ذخیره شد
+                    {formatPersianNumber(curateResult.added.length)} سوال جدید استاندارد گردآوری و در دیتابیس ذخیره شد
                     {curateResult.skippedDuplicates + (curateResult.duplicatesFilteredOnServer ?? 0) > 0
                       ? ` (${formatPersianNumber(curateResult.skippedDuplicates + (curateResult.duplicatesFilteredOnServer ?? 0))} مورد تکراری حذف شد)`
                       : ''}
                     .
                   </span>
                 </div>
+                {(curateResult.qualityRejectedCount ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--warning-border)] bg-[var(--warning-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--warning-text)]">
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      پالایش خودکار: {formatPersianNumber(curateResult.qualityRejectedCount ?? 0)} پیش‌نویس بی‌کیفیت یا جای‌خالی رد شد
+                    </span>
+                  </span>
+                )}
               </div>
+
+              {curateResult.qualityRejectionReasons &&
+                Object.keys(curateResult.qualityRejectionReasons).length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-[11px] text-[var(--text-secondary)]">
+                    <span className="font-semibold text-[var(--text-primary)]">علت‌های رد در دروازه کیفیت:</span>
+                    {Object.entries(curateResult.qualityRejectionReasons).map(([reason, cnt]) => (
+                      <span
+                        key={reason}
+                        className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 tabular-nums"
+                      >
+                        {reason}: {formatPersianNumber(cnt)}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
               {curateResult.quotaHit && (
                 <div className="flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5 text-xs text-[var(--warning-text)]">
                   <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>
-                    سهمیه مدل هوش مصنوعی در بخشی از این درخواست پر شده بود و کمبود آن به‌طور خودکار با ویکی‌پدیا فارسی زنده تکمیل شد.
+                    سهمیه مدل هوش مصنوعی در بخشی از این درخواست پر شده بود و کمبود آن به‌طور خودکار با منابع استاندارد جایگزین تکمیل شد.
                   </span>
                 </div>
               )}
@@ -962,7 +1034,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   <div
                     key={q.id}
                     data-difficulty-level={getDifficultyMeta(q.difficulty).level}
-                    className="diff-card-accent p-4 bg-[var(--bg-input)]"
+                    className="diff-card-accent p-4 bg-[var(--bg-input)] space-y-2"
                   >
                     <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
                       {q.code && <QuestionCodeBadge code={q.code} compact={true} />}
@@ -983,12 +1055,18 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                         </>
                       )}
                     </div>
-                    <p className="mt-1.5 font-serif text-base font-semibold text-[var(--text-primary)] whitespace-pre-line">
-                      {q.questionText}
+                    <p className="font-serif text-base font-semibold text-[var(--text-primary)] whitespace-pre-line">
+                      <MathRichText text={q.questionText} />
                     </p>
-                    <p className="mt-1 text-xs text-[var(--success-ink)]">
-                      پاسخ صحیح: {q.options[q.correctIndex]}
+                    {q.media && <QuestionVisuals media={q.media} compact={true} />}
+                    <p className="text-xs text-[var(--success-ink)]">
+                      پاسخ صحیح: <MathRichText text={q.options[q.correctIndex]} />
                     </p>
+                    {q.explanation && (
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
+                        <MathRichText text={q.explanation} />
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1212,7 +1290,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                 <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
                   <span className="text-[var(--text-secondary)] block">افزوده‌شده جدید</span>
                   <strong className="mt-1 block text-base font-bold text-[var(--success-ink)] tabular-nums">
@@ -1223,6 +1301,12 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                   <span className="text-[var(--text-secondary)] block">تکراری حذف‌شده</span>
                   <strong className="mt-1 block text-base font-bold text-[var(--text-primary)] tabular-nums">
                     {formatPersianNumber(bulkSkippedCount)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2.5">
+                  <span className="text-[var(--warning-text)] block">ردشده در پالایش کیفیت</span>
+                  <strong className="mt-1 block text-base font-bold text-[var(--warning-text)] tabular-nums">
+                    {formatPersianNumber(bulkQualityRejectedCount)}
                   </strong>
                 </div>
                 <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5">
@@ -1347,6 +1431,11 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 placeholder="صورت سوال چهارگزینه‌ای را بنویسید..."
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
+              {mHasBlankMarker && (
+                <p className="mt-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-xs text-[var(--danger-text)]">
+                  استفاده از جای‌خالی (<span dir="ltr">___</span> یا «جای خالی») مجاز نیست؛ لطفاً سوال را به‌صورت کامل و مفهومی بنویسید.
+                </p>
+              )}
               {mDuplicateCheck && (
                 <div
                   className={`mt-2.5 flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs leading-relaxed ${
@@ -1477,6 +1566,7 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
               type="submit"
               disabled={
                 mHasDuplicateOptions ||
+                mHasBlankMarker ||
                 mDuplicateCheck?.kind === 'exact' ||
                 (mDuplicateCheck?.kind === 'similar' && !mAllowSimilarOverride)
               }
@@ -1700,8 +1790,96 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
                 </div>
               </div>
 
-              {/* Preview Data Table */}
-              <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+              {/* Mobile stacked cards for import preview */}
+              <div className="md:hidden space-y-2.5">
+                {pagedImportRows.length === 0 ? (
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-8 text-center text-xs text-[var(--text-muted)]">
+                    ردیفی در این فیلتر وجود ندارد.
+                  </div>
+                ) : (
+                  pagedImportRows.map((row) => {
+                    const isLocked = row.status === 'DUPLICATE' || row.status === 'INVALID';
+                    const isChecked = importSelectedRows.has(row.rowNumber);
+                    const diffMeta = getDifficultyMeta(row.input.difficulty);
+                    const statusBadgeClass =
+                      row.status === 'READY'
+                        ? 'bg-[var(--success-soft)] text-[var(--success-ink)] border-[var(--success-border)]'
+                        : row.status === 'SIMILAR'
+                          ? 'bg-[var(--warning-soft)] text-[var(--warning-text)] border-[var(--warning-border)]'
+                          : row.status === 'DUPLICATE'
+                            ? 'bg-[var(--danger-soft)] text-[var(--danger-text)] border-[var(--danger-border)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
+                    const statusLabel =
+                      row.status === 'READY'
+                        ? 'آماده'
+                        : row.status === 'SIMILAR'
+                          ? 'مشابه'
+                          : row.status === 'DUPLICATE'
+                            ? 'تکراری'
+                            : 'نامعتبر';
+                    return (
+                      <article
+                        key={row.rowNumber}
+                        data-difficulty-level={diffMeta.level}
+                        className={`diff-card-accent rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 space-y-2 text-xs ${
+                          isLocked ? 'opacity-75' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isChecked && !isLocked}
+                              disabled={isLocked}
+                              onChange={() => toggleImportRow(row.rowNumber, row.status)}
+                              aria-label={`انتخاب ردیف ${row.rowNumber}`}
+                              className="h-4 w-4 accent-[var(--accent)] rounded"
+                            />
+                            <span className="tabular-nums text-[var(--text-muted)]">
+                              ردیف {formatPersianNumber(row.rowNumber)}
+                            </span>
+                            {row.input.code && (
+                              <QuestionCodeBadge code={row.input.code} compact={true} interactive={false} />
+                            )}
+                          </label>
+                          <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-[var(--text-primary)] leading-6">
+                          {row.input.questionText || '—'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span>{row.input.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <DifficultyBadge
+                            difficulty={row.input.difficulty}
+                            showPoints={false}
+                            showTierTitle={false}
+                            compact={true}
+                          />
+                        </div>
+                        {(row.reason || row.matchedQuestionText || row.warnings.length > 0) && (
+                          <div className="pt-1.5 border-t border-[var(--border-hairline)] space-y-1 text-[11px]">
+                            {row.reason && <p className="text-[var(--text-primary)]">{row.reason}</p>}
+                            {row.matchedQuestionText && (
+                              <p className="text-[var(--text-muted)] line-clamp-2">
+                                منطبق با: «{row.matchedQuestionText}»
+                              </p>
+                            )}
+                            {row.warnings.map((w, idx) => (
+                              <p key={idx} className="text-[var(--warning-text)]">{w}</p>
+                            ))}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Preview Data Table (Desktop) */}
+              <div className="hidden md:block overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                 <table className="w-full text-right text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
@@ -1911,6 +2089,14 @@ export const CuratorHub: React.FC<CuratorHubProps> = ({
             </div>
           )}
         </section>
+      )}
+
+      {activeTab === 'audit' && (
+        <QualityAuditPanel
+          questions={questions}
+          onEditQuestion={onEditQuestion}
+          onDeleteQuestionsBulk={onDeleteQuestionsBulk}
+        />
       )}
     </div>
   );

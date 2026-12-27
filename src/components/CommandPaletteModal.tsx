@@ -5,11 +5,14 @@ import {
   Clock,
   FolderOpen,
   Globe,
+  Home,
   LogOut,
   Moon,
   Network,
   Pencil,
   Play,
+  Printer,
+  RotateCcw,
   Search,
   Sun,
   User,
@@ -37,7 +40,17 @@ interface CommandPaletteModalProps {
   onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
   onNavigateView: (
-    view: 'quiz' | 'exams' | 'search' | 'catalog' | 'curate' | 'backup' | 'profile'
+    view:
+      | 'dashboard'
+      | 'quiz'
+      | 'review'
+      | 'exams'
+      | 'search'
+      | 'catalog'
+      | 'print'
+      | 'curate'
+      | 'backup'
+      | 'profile'
   ) => void;
   onLogout?: () => void;
   onStartFilteredQuiz: (
@@ -129,7 +142,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4 pt-16 md:pt-24"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-3 pt-6 sm:p-4 sm:pt-16 md:pt-24 pt-safe"
       role="dialog"
       aria-modal="true"
       aria-label="جستجو و دسترسی سریع"
@@ -141,9 +154,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         initial={{opacity: 0, y: -8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.14}}
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--popover-shadow)]"
+        className="w-full max-w-xl max-h-[82dvh] flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--popover-shadow)]"
       >
-        <div className="flex items-center gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
+        <div className="shrink-0 flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-3.5 sm:px-4 py-2.5 sm:py-3">
           <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -151,13 +164,13 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="جستجو با کد (مثلاً DN-0012)، متن سوال، منبع یا تغییر تم..."
-            className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            placeholder="جستجو با کد، متن سوال، منبع یا تم..."
+            className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
             aria-label="بستن"
           >
             <X className="w-4 h-4" />
@@ -189,6 +202,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  onNavigateView('dashboard');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <Home className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>پیشخوان امروز</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   onNavigateView('quiz');
                   onClose();
                 }}
@@ -196,6 +220,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               >
                 <Play className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>آزمون تصادفی</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateView('review');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>مرور و نشانک‌ها</span>
               </button>
               <button
                 type="button"
@@ -251,6 +286,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               >
                 <Network className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
                 <span>شبکه و پشتیبان</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateView('print');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" aria-hidden="true" />
+                <span>برگه چاپی</span>
               </button>
               <button
                 type="button"

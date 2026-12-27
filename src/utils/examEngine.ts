@@ -8,7 +8,7 @@ import {
 } from '../types/knowledge';
 import {buildProfileQuestionStatsMap} from './analytics';
 import {calculateNegativeMarkingPenalty, getDifficultyMeta} from './difficulty';
-import {cryptoRandomInt, cryptoShuffle, shuffleOptionsWithCorrectIndex} from './random';
+import {cryptoRandomInt, cryptoShuffle, nextOptionPermutation} from './random';
 
 export interface ExamPresetDefinition {
   mode: ExamModeType;
@@ -194,35 +194,22 @@ export function prepareExamQuestion(
   question: KnowledgeQuestion,
   shuffleOptions: boolean
 ): PreparedExamQuestion {
-  if (!shuffleOptions) {
-    return {
-      question,
-      displayOptions: [...question.options] as [string, string, string, string],
-      displayCorrectIndex: question.correctIndex,
-      optionOrder: [0, 1, 2, 3],
-    };
-  }
-  const shuffled = shuffleOptionsWithCorrectIndex(question.options, question.correctIndex);
-  const originalIndices = shuffled.options.map((text) =>
-    question.options.findIndex((orig) => orig === text)
-  );
-  // Handle rare duplicate option text safely via fallback mapping
-  const used = new Set<number>();
-  const optionOrder = originalIndices.map((idx, pos) => {
-    if (idx >= 0 && !used.has(idx)) {
-      used.add(idx);
-      return idx;
-    }
-    const fallback = question.options.findIndex((_, i) => !used.has(i));
-    const chosen = fallback >= 0 ? fallback : pos;
-    used.add(chosen);
-    return chosen;
-  });
+  const optionOrder = shuffleOptions
+    ? nextOptionPermutation(question.id, question.correctIndex)
+    : [0, 1, 2, 3];
+
+  const displayOptions: [string, string, string, string] = [
+    question.options[optionOrder[0]],
+    question.options[optionOrder[1]],
+    question.options[optionOrder[2]],
+    question.options[optionOrder[3]],
+  ];
+  const displayCorrectIndex = Math.max(0, optionOrder.indexOf(question.correctIndex));
 
   return {
     question,
-    displayOptions: shuffled.options,
-    displayCorrectIndex: shuffled.correctIndex,
+    displayOptions,
+    displayCorrectIndex,
     optionOrder,
   };
 }
@@ -285,7 +272,7 @@ export function buildExamQuestionPool(
       ...cryptoShuffle(unseenBucket),
       ...cryptoShuffle(restBucket),
     ];
-    return ordered.slice(0, targetCount).map((q) => prepareExamQuestion(q, config.shuffleOptions));
+    return ordered.slice(0, targetCount).map((q) => prepareExamQuestion(q, true));
   }
 
   if (config.mode === 'adaptive-ladder' && !config.sourceQuestionIds?.length) {
@@ -294,12 +281,12 @@ export function buildExamQuestionPool(
     const hi = Math.max(config.minDifficulty, config.maxDifficulty);
     const targetLevel = Math.round((lo + hi) / 2);
     const first = pickClosestDifficultyQuestion(eligible, new Set(), targetLevel);
-    return first ? [prepareExamQuestion(first, config.shuffleOptions)] : [];
+    return first ? [prepareExamQuestion(first, true)] : [];
   }
 
   return cryptoShuffle(eligible)
     .slice(0, targetCount)
-    .map((q) => prepareExamQuestion(q, config.shuffleOptions));
+    .map((q) => prepareExamQuestion(q, true));
 }
 
 export function pickClosestDifficultyQuestion(

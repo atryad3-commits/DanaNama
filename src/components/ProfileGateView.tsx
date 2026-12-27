@@ -13,6 +13,7 @@ import {
 import {motion} from 'motion/react';
 import {LegacyDeviceHistoryStats} from '../db/indexedDb';
 import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
+import {BRAND_NAME, BrandLogoMark} from './BrandLogo';
 import {
   CreateProfileInput,
   LocalUserProfile,
@@ -152,19 +153,19 @@ export const ProfileGateView: React.FC<ProfileGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
-      <header className="border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+    <div className="min-h-[100dvh] flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
+      <header className="pt-safe border-b border-[var(--border-hairline)] bg-[var(--header-bg)] backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              aria-hidden="true"
-              className="w-7 h-7 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-serif font-bold text-sm shrink-0"
-            >
-              د
-            </span>
-            <span className="font-serif text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-              دانانما
-            </span>
+            <BrandLogoMark className="w-8 h-8 shrink-0" />
+            <div className="min-w-0 leading-tight">
+              <span className="block font-serif text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+                {BRAND_NAME}
+              </span>
+              <span className="hidden sm:block text-[10px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+                سامانه هوشمند یادگیری و آزمون
+              </span>
+            </div>
           </div>
           <div
             role="group"
@@ -179,7 +180,7 @@ export const ProfileGateView: React.FC<ProfileGateViewProps> = ({
                 title={`تم ${opt.label}`}
                 aria-label={`تم ${opt.label}`}
                 aria-pressed={theme === opt.id}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   theme === opt.id
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -193,7 +194,7 @@ export const ProfileGateView: React.FC<ProfileGateViewProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+      <main className="flex-1 flex items-center justify-center px-3 sm:px-6 lg:px-8 py-5 sm:py-12 pb-safe">
         <motion.div
           initial={{opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}

@@ -15,6 +15,7 @@ import {
 } from '../utils/deduplication';
 import {DIFFICULTY_LEVELS, getDifficultyMeta} from '../utils/difficulty';
 import {formatPersianNumber, sanitizeHttpUrl} from '../utils/importExport';
+import {resolveApiUrl} from '../utils/apiBase';
 import {sanitizeQuestionMedia} from '../utils/media';
 import {DifficultyBadge} from './DifficultyBadge';
 import {QuestionCodeBadge} from './QuestionCodeBadge';
@@ -131,7 +132,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     setFactCheckError(null);
     setFactCheckResult(null);
     try {
-      const res = await fetch('/api/questions/analyze', {
+      const res = await fetch(resolveApiUrl('/api/questions/analyze'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -226,17 +227,17 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-question-title"
     >
       <motion.div
-        initial={{opacity: 0, y: 8}}
+        initial={{opacity: 0, y: 12}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: 0.16}}
         data-difficulty-level={getDifficultyMeta(difficulty).level}
-        className="diff-card-accent w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--popover-shadow)]"
+        className="diff-card-accent w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-6 pb-safe shadow-[var(--popover-shadow)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
           <div className="flex flex-wrap items-center gap-2.5">

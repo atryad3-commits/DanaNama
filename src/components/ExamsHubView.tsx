@@ -78,6 +78,8 @@ interface ExamsHubViewProps {
   onDeleteExamSession: (sessionId: string) => Promise<void>;
   onPracticeQuestion: (question: KnowledgeQuestion) => void;
   onRunningStateChange?: (isRunning: boolean) => void;
+  presetCollectionQuiz?: {questionIds: string[]; title: string; nonce: number} | null;
+  onConsumePresetCollectionQuiz?: () => void;
 }
 
 type ExamScreen = 'hub' | 'running' | 'summary';
@@ -126,6 +128,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
   onDeleteExamSession,
   onPracticeQuestion,
   onRunningStateChange,
+  presetCollectionQuiz,
+  onConsumePresetCollectionQuiz,
 }) => {
   const [screen, setScreen] = useState<ExamScreen>('hub');
   const [selectedMode, setSelectedMode] = useState<ExamModeType>('timed-standard');
@@ -294,6 +298,26 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
     },
     [clearAutoAdvance, profileHistory, questions]
   );
+
+  const lastPresetNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!presetCollectionQuiz || presetCollectionQuiz.questionIds.length === 0) return;
+    if (lastPresetNonceRef.current === presetCollectionQuiz.nonce) return;
+    lastPresetNonceRef.current = presetCollectionQuiz.nonce;
+    const baseCfg = buildDefaultExamConfig('custom');
+    startExamWithConfig({
+      ...baseCfg,
+      title: `آزمون مجموعه: ${presetCollectionQuiz.title}`,
+      questionCount: Math.min(presetCollectionQuiz.questionIds.length, 60),
+      categories: [],
+      minDifficulty: 1,
+      maxDifficulty: 10,
+      timingMode: 'untimed',
+      feedbackMode: 'instant',
+      sourceQuestionIds: presetCollectionQuiz.questionIds,
+    });
+    onConsumePresetCollectionQuiz?.();
+  }, [presetCollectionQuiz, startExamWithConfig, onConsumePresetCollectionQuiz]);
 
   const finalizeExam = useCallback(
     async (
@@ -490,7 +514,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
           void finalizeExam('completed', {livesRem: effectiveLives});
           return;
         }
-        const preparedNext = prepareExamQuestion(nextQ, runConfig.shuffleOptions);
+        const preparedNext = prepareExamQuestion(nextQ, true);
         setPreparedPool((prev) => [...prev, preparedNext]);
         setCurrentIdx(nextIndex);
         setQuestionRemainingSec(Math.max(5, runConfig.perQuestionSec));
@@ -1563,8 +1587,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
 
         {/* Finish Confirmation Modal */}
         {isConfirmingFinish && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] p-4 backdrop-blur-[2px]">
-            <div className="w-full max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--popover-shadow)]">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--surface-overlay)] p-0 sm:p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 pb-safe space-y-5 shadow-[var(--popover-shadow)]">
               <div className="flex items-start gap-3">
                 <AlertTriangle
                   className="w-5 h-5 text-[var(--warning-text)] shrink-0 mt-0.5"
@@ -1880,16 +1904,15 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
             />
             <span>اعمال نمره منفی (۳ پاسخ غلط = حذف ۱ پاسخ درست)</span>
           </label>
-          <label className="inline-flex items-center gap-2 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
             <input
               type="checkbox"
-              checked={config.shuffleOptions}
-              onChange={(e) =>
-                setConfig((prev) => ({...prev, shuffleOptions: e.target.checked}))
-              }
-              className="h-4 w-4 accent-[var(--accent)] rounded cursor-pointer"
+              checked={true}
+              disabled={true}
+              readOnly={true}
+              className="h-4 w-4 accent-[var(--accent)] rounded opacity-80"
             />
-            <span>جابه‌جایی تصادفی گزینه‌ها</span>
+            <span>جابه‌جایی تصادفی گزینه‌ها (همیشه فعال در هر نمایش)</span>
           </label>
         </div>
 
@@ -2039,8 +2062,99 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+          <>
+            {/* Mobile stacked cards for exam history */}
+            <div className="md:hidden divide-y divide-[var(--border-hairline)]">
+              {examSessions.map((session) => {
+                const pct = session.configSnapshot.negativeMarking
+                  ? session.netPercent
+                  : session.rawAccuracyPercent;
+                return (
+                  <article key={session.id} className="p-4 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                          {session.title}
+                        </h3>
+                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                          {getCompletionLabel(session.completionReason)}
+                          {session.configSnapshot.negativeMarking ? ' · نمره منفی' : ''}
+                          {' · '}
+                          {formatPersianDate(session.completedAt)}
+                        </p>
+                      </div>
+                      <span
+                        dir="ltr"
+                        className={`tabular-nums text-base font-bold shrink-0 ${
+                          pct >= 70
+                            ? 'text-[var(--success-ink)]'
+                            : pct >= 40
+                              ? 'text-[var(--warning-text)]'
+                              : 'text-[var(--danger-ink)]'
+                        }`}
+                      >
+                        {formatPersianNumber(pct)}%
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                      <span>
+                        درست {formatPersianNumber(session.correctCount)} · غلط{' '}
+                        {formatPersianNumber(session.wrongCount)} · نزده{' '}
+                        {formatPersianNumber(session.blankCount)}
+                      </span>
+                      <span>{formatTimerClock(session.elapsedSec)}</span>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSummary(session);
+                          setReviewFilter('all');
+                          setScreen('summary');
+                        }}
+                        className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <span>مشاهده کارنامه</span>
+                        <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      {confirmDeleteId === session.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onDeleteExamSession(session.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="min-h-[42px] rounded-lg bg-[var(--danger)] px-3 py-2 text-xs font-medium text-white cursor-pointer"
+                          >
+                            حذف
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="min-h-[42px] rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            لغو
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(session.id)}
+                          aria-label="حذف کارنامه آزمون"
+                          className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-lg border border-[var(--danger-border)] text-[var(--danger-text)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-right text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
                   <th className="py-2.5 px-3 font-medium">عنوان آزمون</th>
@@ -2145,6 +2259,7 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
     </div>

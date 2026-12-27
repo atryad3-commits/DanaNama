@@ -6,12 +6,15 @@ import {BackupSettingsView} from './components/BackupSettingsView';
 import {CatalogView} from './components/CatalogView';
 import {CommandPaletteModal} from './components/CommandPaletteModal';
 import {CuratorHub} from './components/CuratorHub';
+import {DashboardView} from './components/DashboardView';
 import {ExamsHubView} from './components/ExamsHubView';
 import {OfflineIndicator} from './components/PWAInstallControls';
+import {PrintableExamView} from './components/PrintableExamView';
 import {ProfileGateView} from './components/ProfileGateView';
 import {ProfileView} from './components/ProfileView';
 import {QuizStage} from './components/QuizStage';
 import {QuestionEditorModal} from './components/QuestionEditorModal';
+import {ReviewAndBookmarksView} from './components/ReviewAndBookmarksView';
 import {SearchAndEditView} from './components/SearchAndEditView';
 import {useAppTheme} from './hooks/useTheme';
 import {
@@ -20,27 +23,41 @@ import {
   DEFAULT_META,
   deleteExamSession,
   deleteProfile,
+  deleteStudyCollection,
   getAllQuestions,
   getLegacyDeviceHistoryStats,
   getMetaStats,
   getProfileHistory,
   indexedDbRepository,
   LegacyDeviceHistoryStats,
+  listBookmarksByProfile,
   listExamSessionsByProfile,
   listProfiles,
+  listQuestionNotesByProfile,
+  listReviewStatesByProfile,
+  listStudyCollectionsByProfile,
   pruneOrphanedProfileHistory,
   recordProfileAnswer,
+  recordReviewFromAnswer,
+  recordReviewRating,
   resetProfileStreak,
   saveExamSession,
+  saveQuestionNote,
+  saveQuestionStudyGuide,
   selectNextQuestion,
+  setBookmarkCollections,
   syncProfileHistoryOnQuestionCorrection,
+  toggleBookmark,
   touchProfileLastActive,
   updateProfile,
+  upsertStudyCollection,
   verifyProfilePin,
 } from './db/indexedDb';
 import {runBidirectionalNetworkSync, SyncReport} from './storage/networkSync';
+import {resolveApiUrl} from './utils/apiBase';
 import {
   AnswerRecord,
+  BookmarkRecord,
   CreateProfileInput,
   CurationMethod,
   DifficultyLevel,
@@ -51,8 +68,13 @@ import {
   NewQuestionInput,
   ProfileAnswerHistoryEntry,
   QuestionCategory,
+  QuestionNoteRecord,
   QuestionOrigin,
   QuizSelectionMode,
+  ReviewQuality,
+  ReviewStateRecord,
+  StudyCollectionRecord,
+  StudyGuideCache,
   UpdateProfileInput,
   UserKnowledgeMeta,
 } from './types/knowledge';
@@ -71,7 +93,7 @@ export default function App() {
   const {theme, setTheme} = useAppTheme();
   const [isReady, setIsReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<AppView>('quiz');
+  const [activeView, setActiveView] = useState<AppView>('dashboard');
 
   const [questions, setQuestions] = useState<KnowledgeQuestion[]>([]);
   const [meta, setMeta] = useState<UserKnowledgeMeta>(DEFAULT_META);
@@ -94,6 +116,21 @@ export default function App() {
   const [activeProfile, setActiveProfile] = useState<LocalUserProfile | null>(null);
   const [profileHistory, setProfileHistory] = useState<ProfileAnswerHistoryEntry[]>([]);
   const [examSessions, setExamSessions] = useState<ExamSessionRecord[]>([]);
+  const [reviewStates, setReviewStates] = useState<ReviewStateRecord[]>([]);
+  const [studyCollections, setStudyCollections] = useState<StudyCollectionRecord[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [questionNotes, setQuestionNotes] = useState<QuestionNoteRecord[]>([]);
+  const [reviewInitialTab, setReviewInitialTab] = useState<
+    'queue' | 'flashcard' | 'bookmarks' | 'notes'
+  >('queue');
+  const [printPreset, setPrintPreset] = useState<{questionIds: string[]; title: string} | null>(
+    null
+  );
+  const [collectionQuizPreset, setCollectionQuizPreset] = useState<{
+    questionIds: string[];
+    title: string;
+    nonce: number;
+  } | null>(null);
   const [isExamRunning, setIsExamRunning] = useState(false);
   const [legacyStats, setLegacyStats] = useState<LegacyDeviceHistoryStats>({
     totalAnswered: 0,
@@ -293,7 +330,7 @@ export default function App() {
         ])
       ).slice(0, 2500);
 
-      const response = await fetch('/api/questions/curate', {
+      const response = await fetch(resolveApiUrl('/api/questions/curate'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         signal: params.signal,
@@ -340,6 +377,11 @@ export default function App() {
         usedMethods: Array.isArray(data.usedMethods) ? (data.usedMethods as string[]) : [],
         quotaHit: Boolean(data.quotaHit),
         duplicatesFilteredOnServer: Number(data.duplicatesFilteredOnServer ?? 0),
+        qualityRejectedCount: Number(data.qualityRejectedCount ?? 0),
+        qualityRejectionReasons:
+          data.qualityRejectionReasons && typeof data.qualityRejectionReasons === 'object'
+            ? (data.qualityRejectionReasons as Record<string, number>)
+            : {},
       };
     },
     [scheduleAutoNetworkSync]
@@ -368,9 +410,13 @@ export default function App() {
           ? initialProfiles.find((p) => p.id === savedProfileId) ?? null
           : null;
         if (restoredProfile) {
-          const [hist, sessions] = await Promise.all([
+          const [hist, sessions, rStates, cols, bms, notes] = await Promise.all([
             getProfileHistory(restoredProfile.id),
             listExamSessionsByProfile(restoredProfile.id),
+            listReviewStatesByProfile(restoredProfile.id),
+            listStudyCollectionsByProfile(restoredProfile.id),
+            listBookmarksByProfile(restoredProfile.id),
+            listQuestionNotesByProfile(restoredProfile.id),
           ]);
           if (cancelled) return;
           activeProfileRef.current = restoredProfile;
@@ -378,6 +424,10 @@ export default function App() {
           setActiveProfile(restoredProfile);
           setProfileHistory(hist);
           setExamSessions(sessions);
+          setReviewStates(rStates);
+          setStudyCollections(cols);
+          setBookmarks(bms);
+          setQuestionNotes(notes);
         } else {
           if (savedProfileId) saveActiveProfileId(null);
           activeProfileRef.current = null;
@@ -385,6 +435,10 @@ export default function App() {
           setActiveProfile(null);
           setProfileHistory([]);
           setExamSessions([]);
+          setReviewStates([]);
+          setStudyCollections([]);
+          setBookmarks([]);
+          setQuestionNotes([]);
         }
 
         const initialCode =
@@ -509,9 +563,13 @@ export default function App() {
       }
     }
     const touched = (await touchProfileLastActive(profile.id)) ?? profile;
-    const [hist, sessions] = await Promise.all([
+    const [hist, sessions, rStates, cols, bms, notes] = await Promise.all([
       getProfileHistory(profile.id),
       listExamSessionsByProfile(profile.id),
+      listReviewStatesByProfile(profile.id),
+      listStudyCollectionsByProfile(profile.id),
+      listBookmarksByProfile(profile.id),
+      listQuestionNotesByProfile(profile.id),
     ]);
     saveActiveProfileId(profile.id);
     activeProfileRef.current = touched;
@@ -520,13 +578,17 @@ export default function App() {
     setActiveProfile(touched);
     setProfileHistory(hist);
     setExamSessions(sessions);
+    setReviewStates(rStates);
+    setStudyCollections(cols);
+    setBookmarks(bms);
+    setQuestionNotes(notes);
     setProfiles((prev) => {
       const next = prev.map((p) => (p.id === touched.id ? touched : p));
       return next.sort((a, b) =>
         (b.lastActiveAt || b.createdAt).localeCompare(a.lastActiveAt || a.createdAt)
       );
     });
-    setActiveView('quiz');
+    setActiveView('dashboard');
     await presentQuestion(
       questionsRef.current,
       selectedCategories,
@@ -547,7 +609,11 @@ export default function App() {
     setActiveProfile(created);
     setProfileHistory(hist);
     setExamSessions([]);
-    setActiveView('quiz');
+    setReviewStates([]);
+    setStudyCollections([]);
+    setBookmarks([]);
+    setQuestionNotes([]);
+    setActiveView('dashboard');
     await presentQuestion(
       questionsRef.current,
       selectedCategories,
@@ -570,7 +636,11 @@ export default function App() {
     setActiveProfile(null);
     setProfileHistory([]);
     setExamSessions([]);
-    setActiveView('quiz');
+    setReviewStates([]);
+    setStudyCollections([]);
+    setBookmarks([]);
+    setQuestionNotes([]);
+    setActiveView('dashboard');
   };
 
   const handleUpdateActiveProfile = async (patch: UpdateProfileInput) => {
@@ -638,8 +708,12 @@ export default function App() {
     setActiveProfile(null);
     setProfileHistory([]);
     setExamSessions([]);
+    setReviewStates([]);
+    setStudyCollections([]);
+    setBookmarks([]);
+    setQuestionNotes([]);
     setIsExamRunning(false);
-    setActiveView('quiz');
+    setActiveView('dashboard');
     const updatedLegacy = await getLegacyDeviceHistoryStats();
     setLegacyStats(updatedLegacy);
   };
@@ -667,6 +741,19 @@ export default function App() {
         prev.map((p) => (p.id === profRes.profile.id ? profRes.profile : p))
       );
       setProfileHistory((prev) => [profRes.entry, ...prev]);
+      try {
+        const nextReview = await recordReviewFromAnswer(
+          activeProfile.id,
+          questionId,
+          profRes.entry.isCorrect
+        );
+        setReviewStates((prev) => [
+          nextReview,
+          ...prev.filter((r) => r.id !== nextReview.id),
+        ]);
+      } catch {
+        // Non-blocking review scheduling update
+      }
       return {
         ...res.answerRecord,
         isCorrect: profRes.entry.isCorrect,
@@ -675,6 +762,77 @@ export default function App() {
     }
 
     return res.answerRecord;
+  };
+
+  const handleRateReview = async (questionId: string, quality: ReviewQuality) => {
+    if (!activeProfile) return;
+    const next = await recordReviewRating(activeProfile.id, questionId, quality);
+    setReviewStates((prev) => [next, ...prev.filter((r) => r.id !== next.id)]);
+  };
+
+  const handleToggleBookmark = async (questionId: string) => {
+    if (!activeProfile) return;
+    const next = await toggleBookmark(activeProfile.id, questionId);
+    setBookmarks((prev) => {
+      const rest = prev.filter((b) => b.id !== next.id);
+      return next.deletedAt ? rest : [next, ...rest];
+    });
+  };
+
+  const handleSetBookmarkCollections = async (questionId: string, collectionIds: string[]) => {
+    if (!activeProfile) return;
+    const next = await setBookmarkCollections(activeProfile.id, questionId, collectionIds);
+    setBookmarks((prev) => [next, ...prev.filter((b) => b.id !== next.id)]);
+  };
+
+  const handleCreateCollection = async (
+    name: string,
+    description?: string,
+    color?: string
+  ): Promise<StudyCollectionRecord> => {
+    if (!activeProfile) {
+      throw new Error('پروفایل فعالی انتخاب نشده است.');
+    }
+    const created = await upsertStudyCollection({
+      profileId: activeProfile.id,
+      name,
+      description,
+      color,
+    });
+    setStudyCollections((prev) => [...prev.filter((c) => c.id !== created.id), created]);
+    return created;
+  };
+
+  const handleDeleteCollection = async (collectionId: string) => {
+    if (!activeProfile) return;
+    await deleteStudyCollection(collectionId, activeProfile.id);
+    setStudyCollections((prev) => prev.filter((c) => c.id !== collectionId));
+    setBookmarks((prev) =>
+      prev.map((b) =>
+        b.collectionIds.includes(collectionId)
+          ? {...b, collectionIds: b.collectionIds.filter((id) => id !== collectionId)}
+          : b
+      )
+    );
+  };
+
+  const handleSaveNote = async (questionId: string, content: string) => {
+    if (!activeProfile) return;
+    const next = await saveQuestionNote(activeProfile.id, questionId, content);
+    setQuestionNotes((prev) => {
+      const rest = prev.filter((n) => n.id !== next.id);
+      return next.deletedAt ? rest : [next, ...rest];
+    });
+  };
+
+  const handleSaveStudyGuide = async (
+    questionId: string,
+    partial: Partial<Omit<StudyGuideCache, 'updatedAt'>>
+  ) => {
+    const updated = await saveQuestionStudyGuide(questionId, partial);
+    if (updated) {
+      setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
+    }
   };
 
   const handleResetStreak = async (): Promise<void> => {
@@ -814,6 +972,21 @@ export default function App() {
     }
   };
 
+  const handleDeleteQuestionsBulk = async (questionIds: string[]) => {
+    const uniqueIds = Array.from(new Set(questionIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    for (const id of uniqueIds) {
+      await indexedDbRepository.softDeleteQuestion(id);
+    }
+    const refreshed = await indexedDbRepository.getActiveQuestions();
+    setQuestions(refreshed);
+    scheduleAutoNetworkSync(meta.autoNetworkSync);
+    if (currentQuestionId && uniqueIds.includes(currentQuestionId)) {
+      await presentQuestion(refreshed, selectedCategories, selectedDifficulty, selectionMode, null);
+    }
+    return uniqueIds.length;
+  };
+
   const handleAddManualQuestions = async (
     inputs: NewQuestionInput[],
     options?: {skipSimilar?: boolean}
@@ -853,6 +1026,19 @@ export default function App() {
     ]);
     setQuestions(refreshedQuestions);
     setMeta(refreshedMeta);
+    if (activeProfileRef.current) {
+      const pid = activeProfileRef.current.id;
+      const [rStates, cols, bms, notes] = await Promise.all([
+        listReviewStatesByProfile(pid),
+        listStudyCollectionsByProfile(pid),
+        listBookmarksByProfile(pid),
+        listQuestionNotesByProfile(pid),
+      ]);
+      setReviewStates(rStates);
+      setStudyCollections(cols);
+      setBookmarks(bms);
+      setQuestionNotes(notes);
+    }
     if (!currentQuestionId && refreshedQuestions.length > 0) {
       await presentQuestion(
         refreshedQuestions,
@@ -895,15 +1081,23 @@ export default function App() {
       ? refreshedProfiles.find((p) => p.id === currentId) ?? null
       : null;
     if (matchedProfile) {
-      const [refreshedHist, refreshedSessions] = await Promise.all([
+      const [refreshedHist, refreshedSessions, rStates, cols, bms, notes] = await Promise.all([
         getProfileHistory(matchedProfile.id),
         listExamSessionsByProfile(matchedProfile.id),
+        listReviewStatesByProfile(matchedProfile.id),
+        listStudyCollectionsByProfile(matchedProfile.id),
+        listBookmarksByProfile(matchedProfile.id),
+        listQuestionNotesByProfile(matchedProfile.id),
       ]);
       activeProfileRef.current = matchedProfile;
       activeProfileStatsMapRef.current = buildProfileQuestionStatsMap(refreshedHist);
       setActiveProfile(matchedProfile);
       setProfileHistory(refreshedHist);
       setExamSessions(refreshedSessions);
+      setReviewStates(rStates);
+      setStudyCollections(cols);
+      setBookmarks(bms);
+      setQuestionNotes(notes);
       saveActiveProfileId(matchedProfile.id);
     } else {
       activeProfileRef.current = null;
@@ -911,6 +1105,10 @@ export default function App() {
       setActiveProfile(null);
       setProfileHistory([]);
       setExamSessions([]);
+      setReviewStates([]);
+      setStudyCollections([]);
+      setBookmarks([]);
+      setQuestionNotes([]);
       saveActiveProfileId(null);
     }
 
@@ -985,6 +1183,30 @@ export default function App() {
         onChangeTheme={setTheme}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       >
+        {activeView === 'dashboard' && (
+          <DashboardView
+            activeProfile={activeProfile}
+            allProfiles={profiles}
+            questions={questions}
+            profileHistory={profileHistory}
+            examSessions={examSessions}
+            reviewStates={reviewStates}
+            bookmarkCount={bookmarks.filter((b) => !b.deletedAt).length}
+            noteCount={questionNotes.filter((n) => !n.deletedAt && n.content.trim().length > 0).length}
+            onNavigateQuiz={() => setActiveView('quiz')}
+            onNavigateReview={(tab) => {
+              setReviewInitialTab(tab ?? 'queue');
+              setActiveView('review');
+            }}
+            onNavigateExams={() => setActiveView('exams')}
+            onNavigatePrint={() => {
+              setPrintPreset(null);
+              setActiveView('print');
+            }}
+            onUpdateDailyGoal={handleUpdateDailyGoal}
+          />
+        )}
+
         {activeView === 'quiz' && (
           <QuizStage
             questions={questions}
@@ -1011,6 +1233,39 @@ export default function App() {
             onNextQuestion={handleNextQuestion}
             onNavigateCurator={() => setActiveView('curate')}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+            bookmarks={bookmarks}
+            questionNotes={questionNotes}
+            studyCollections={studyCollections}
+            onToggleBookmark={handleToggleBookmark}
+            onSetBookmarkCollections={handleSetBookmarkCollections}
+            onCreateCollection={(name) => handleCreateCollection(name)}
+            onSaveNote={handleSaveNote}
+            onSaveStudyGuide={handleSaveStudyGuide}
+          />
+        )}
+
+        {activeView === 'review' && (
+          <ReviewAndBookmarksView
+            questions={questions}
+            reviewStates={reviewStates}
+            studyCollections={studyCollections}
+            bookmarks={bookmarks}
+            questionNotes={questionNotes}
+            initialTab={reviewInitialTab}
+            onRateReview={handleRateReview}
+            onToggleBookmark={handleToggleBookmark}
+            onCreateCollection={handleCreateCollection}
+            onDeleteCollection={handleDeleteCollection}
+            onSaveNote={handleSaveNote}
+            onPracticeQuestion={handlePracticeSingleQuestion}
+            onStartCollectionQuiz={(questionIds, title) => {
+              setCollectionQuizPreset({questionIds, title, nonce: Date.now()});
+              setActiveView('exams');
+            }}
+            onPrintCollection={(questionIds, title) => {
+              setPrintPreset({questionIds, title});
+              setActiveView('print');
+            }}
           />
         )}
 
@@ -1026,6 +1281,20 @@ export default function App() {
             onDeleteExamSession={handleDeleteExamSession}
             onPracticeQuestion={handlePracticeSingleQuestion}
             onRunningStateChange={setIsExamRunning}
+            presetCollectionQuiz={collectionQuizPreset}
+            onConsumePresetCollectionQuiz={() => setCollectionQuizPreset(null)}
+          />
+        )}
+
+        {activeView === 'print' && (
+          <PrintableExamView
+            questions={questions}
+            profileHistory={profileHistory}
+            examSessions={examSessions}
+            studyCollections={studyCollections}
+            bookmarks={bookmarks}
+            initialQuestionIds={printPreset?.questionIds ?? null}
+            initialTitle={printPreset?.title}
           />
         )}
 
@@ -1062,6 +1331,8 @@ export default function App() {
             onCurateFromWeb={runWebCuration}
             onAddManualQuestions={handleAddManualQuestions}
             onToggleAutoCurate={handleToggleAutoCurate}
+            onDeleteQuestionsBulk={handleDeleteQuestionsBulk}
+            onEditQuestion={(q) => setGlobalEditingQuestion(q)}
             onNavigateBackup={() => setActiveView('backup')}
           />
         )}

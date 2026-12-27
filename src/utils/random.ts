@@ -62,3 +62,63 @@ export function shuffleOptionsWithCorrectIndex(
     correctIndex: nextCorrectIndex >= 0 ? nextCorrectIndex : 0,
   };
 }
+
+const lastPermutationByKey = new Map<string, string>();
+const MAX_LAST_PERMUTATION_ENTRIES = 500;
+
+/**
+ * Returns a cryptographically shuffled permutation of [0, 1, 2, 3] for a question
+ * that is guaranteed to differ from the last permutation displayed for that question
+ * (and moves the correct option to a different display slot whenever known).
+ */
+export function nextOptionPermutation(
+  questionKey: string,
+  correctIndex?: number
+): [number, number, number, number] {
+  const prevKey = lastPermutationByKey.get(questionKey);
+  const prevPerm = prevKey ? prevKey.split(',').map(Number) : null;
+  const hasValidCorrect =
+    typeof correctIndex === 'number' &&
+    Number.isInteger(correctIndex) &&
+    correctIndex >= 0 &&
+    correctIndex <= 3;
+  const prevCorrectDisplayPos =
+    prevPerm && hasValidCorrect ? prevPerm.indexOf(correctIndex) : -1;
+
+  let chosen: number[] = cryptoShuffle([0, 1, 2, 3]);
+  if (prevKey) {
+    // First try up to 24 times to change BOTH the full permutation and the correct slot
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      const candidate = cryptoShuffle([0, 1, 2, 3]);
+      const candidateKey = candidate.join(',');
+      if (candidateKey === prevKey) continue;
+      if (
+        prevCorrectDisplayPos !== -1 &&
+        candidate.indexOf(correctIndex as number) === prevCorrectDisplayPos
+      ) {
+        continue;
+      }
+      chosen = candidate;
+      break;
+    }
+    // Hard guarantee: permutation string must never equal prevKey
+    if (chosen.join(',') === prevKey) {
+      const rotated = [
+        (prevPerm?.[1] ?? 1),
+        (prevPerm?.[2] ?? 2),
+        (prevPerm?.[3] ?? 3),
+        (prevPerm?.[0] ?? 0),
+      ];
+      chosen = rotated;
+    }
+  }
+
+  if (lastPermutationByKey.size >= MAX_LAST_PERMUTATION_ENTRIES) {
+    const oldest = lastPermutationByKey.keys().next().value;
+    if (oldest !== undefined) lastPermutationByKey.delete(oldest);
+  }
+  lastPermutationByKey.set(questionKey, chosen.join(','));
+
+  return [chosen[0], chosen[1], chosen[2], chosen[3]];
+}
+

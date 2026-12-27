@@ -495,6 +495,116 @@
         "correctCount",
         "updatedAt"
       ]
+    },
+    "ReviewState": {
+      "title": "ReviewState",
+      "description": "Leitner box and SM-2 spaced repetition state synced per owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "box": { "type": "integer" },
+        "easeFactor": { "type": "number" },
+        "intervalDays": { "type": "number" },
+        "repetitions": { "type": "integer" },
+        "lapses": { "type": "integer" },
+        "lastQuality": { "type": "integer" },
+        "lastReviewedAt": { "type": "string", "maxLength": 64 },
+        "nextReviewAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "revision": { "type": "integer" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "profileId",
+        "questionId",
+        "box",
+        "easeFactor",
+        "intervalDays",
+        "repetitions",
+        "lapses",
+        "nextReviewAt",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyCollection": {
+      "title": "StudyCollection",
+      "description": "Custom bookmark collection created by a user profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 240 },
+        "color": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "revision": { "type": "integer" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "profileId",
+        "name",
+        "description",
+        "color",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Question bookmark linked to up to 30 custom collections.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "collectionIds": { "type": "array", "description": "Bounded list (max 30) of study collection IDs." },
+        "revision": { "type": "integer" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "profileId",
+        "questionId",
+        "collectionIds",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestionNote": {
+      "title": "QuestionNote",
+      "description": "Private personal study note attached to a question.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "revision": { "type": "integer" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "profileId",
+        "questionId",
+        "content",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -529,6 +639,22 @@
     "/users/{userId}/categoryStats/{categoryKey}": {
       "schema": { "$ref": "#/entities/CategoryStat" },
       "description": "Pre-aggregated category KPI docs for O(1) analytics."
+    },
+    "/users/{userId}/reviewStates/{stateId}": {
+      "schema": { "$ref": "#/entities/ReviewState" },
+      "description": "Leitner box and SM-2 spaced repetition state records."
+    },
+    "/users/{userId}/studyCollections/{collectionId}": {
+      "schema": { "$ref": "#/entities/StudyCollection" },
+      "description": "Custom study collections created by the user."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Bookmarked questions with bounded collection references."
+    },
+    "/users/{userId}/questionNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/QuestionNote" },
+      "description": "Personal study notes attached to questions."
     }
   }
 }

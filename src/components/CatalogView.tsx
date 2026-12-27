@@ -1031,7 +1031,78 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           </select>
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--card-shadow)]">
+        {/* Mobile stacked cards for question catalog */}
+        <div className="md:hidden mt-4 space-y-3">
+          {pagedQuestions.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-10 text-center text-sm text-[var(--text-muted)]">
+              سوالی با این فیلترها یافت نشد.
+            </div>
+          ) : (
+            pagedQuestions.map((q) => {
+              const lastAns = q.answerHistory[0];
+              const diffMeta = getDifficultyMeta(q.difficulty);
+              return (
+                <article
+                  key={q.id}
+                  data-difficulty-level={diffMeta.level}
+                  className="diff-card-accent rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--card-shadow)] space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <QuestionCodeBadge code={q.code} compact={true} />
+                      <span className="text-[var(--text-secondary)] font-medium">{q.category}</span>
+                    </div>
+                    <DifficultyBadge
+                      difficulty={q.difficulty}
+                      showPoints={true}
+                      showTierTitle={false}
+                      compact={true}
+                    />
+                  </div>
+                  <p className="font-medium text-sm text-[var(--text-primary)] leading-7">
+                    <MathRichText text={q.questionText} />
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span>منبع: {q.sourceName} · نمایش {formatPersianNumber(q.shownCount)} بار</span>
+                    {lastAns && (
+                      <span className={lastAns.isCorrect ? 'text-[var(--success-ink)] font-medium' : 'text-[var(--danger-ink)] font-medium'}>
+                        {lastAns.isCorrect ? 'آخرین پاسخ: درست' : 'آخرین پاسخ: نادرست'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setInspectingQuestion(q)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>سابقه</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingQuestion(q)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>تصحیح</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPracticeSingleQuestion(q)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-ink)] cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>پرسش</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden md:block mt-4 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--card-shadow)]">
           <table className="w-full text-right text-xs border-collapse">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-input)] text-[var(--text-secondary)]">
@@ -1215,13 +1286,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       {/* Question Detail & Full History Modal */}
       {inspectingQuestion && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--surface-overlay)] backdrop-blur-[2px] p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
           <div
             data-difficulty-level={getDifficultyMeta(inspectingQuestion.difficulty).level}
-            className="diff-card-accent w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-[var(--popover-shadow)]"
+            className="diff-card-accent w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-6 pb-safe shadow-[var(--popover-shadow)]"
           >
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-hairline)]">
               <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2">

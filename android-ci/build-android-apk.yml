@@ -1,0 +1,153 @@
+name: Build Android APK (DanaNama)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Offline Capacitor APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Build production web bundle (offline-ready dist/)
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_APK_DOWNLOAD_URL: ${{ vars.VITE_APK_DOWNLOAD_URL }}
+        run: npm run build
+
+      - name: Install Capacitor CLI & Android platform (build-time only)
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@3
+
+      - name: Add or sync Capacitor Android project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Prepare branded DanaNama icon & splash assets
+        run: |
+          mkdir -p assets
+          cp public/pwa-512x512.png assets/icon-only.png
+          cp public/pwa-maskable-512x512.png assets/icon-foreground.png
+          cp public/pwa-512x512.png assets/splash.png
+          cp public/pwa-512x512.png assets/splash-dark.png
+          npx @capacitor/assets generate \
+            --android \
+            --assetPath assets \
+            --iconBackgroundColor '#0B63A6' \
+            --iconBackgroundColorDark '#0B63A6' \
+            --splashBackgroundColor '#0B63A6' \
+            --splashBackgroundColorDark '#0B63A6'
+
+      - name: Configure RTL support and Persian app name
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+          if 'android:supportsRtl=' not in manifest:
+              manifest = re.sub(
+                  r'<application\b',
+                  '<application android:supportsRtl="true"',
+                  manifest,
+                  count=1,
+              )
+              manifest_path.write_text(manifest, encoding="utf-8")
+
+          strings_path = pathlib.Path("android/app/src/main/res/values/strings.xml")
+          if strings_path.exists():
+              strings = strings_path.read_text(encoding="utf-8")
+              strings = re.sub(
+                  r'<string name="app_name">.*?</string>',
+                  '<string name="app_name">دانانما</string>',
+                  strings,
+              )
+              strings = re.sub(
+                  r'<string name="title_activity_main">.*?</string>',
+                  '<string name="title_activity_main">دانانما</string>',
+                  strings,
+              )
+              strings_path.write_text(strings, encoding="utf-8")
+          PY
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x android/gradlew
+
+      - name: Build Android APK (Signed Release if secrets exist, otherwise Debug)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Building signed release APK..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+            (cd android && ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD")
+            rm -f android/app/release-keystore.jks
+            cp android/app/build/outputs/apk/release/app-release.apk DanaNama-android.apk
+            echo "BUILD_TYPE=release" >> "$GITHUB_ENV"
+          else
+            echo "No release keystore secrets detected; building installable debug APK..."
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            cp android/app/build/outputs/apk/debug/app-debug.apk DanaNama-android.apk
+            echo "BUILD_TYPE=debug" >> "$GITHUB_ENV"
+          fi
+          ls -lh DanaNama-android.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DanaNama-android-apk
+          path: DanaNama-android.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: دانانما ${{ github.ref_name }} (Android APK)
+          body: |
+            نسخه اندروید آفلاین **دانانما** (${{ env.BUILD_TYPE }}).
+
+            فایل `DanaNama-android.apk` را دانلود و روی گوشی اندروید نصب کنید.
+          files: DanaNama-android.apk

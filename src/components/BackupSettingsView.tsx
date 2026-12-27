@@ -7,7 +7,6 @@ import {
   FileSpreadsheet,
   HardDrive,
   Loader2,
-  Monitor,
   Network,
   Palette,
   RefreshCw,
@@ -19,7 +18,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useOnlineStatus, usePWAInstall} from '../hooks/usePWAInstall';
+import {useOnlineStatus} from '../hooks/usePWAInstall';
 import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {
   createServerBackup,
@@ -54,6 +53,7 @@ import {
 import {formatQuestionCode} from '../utils/questionCode';
 import {CloudDatabasePanel} from './CloudDatabasePanel';
 import {PageHeader} from './PageHeader';
+import {MobileInstallSettingsCard} from './PWAInstallControls';
 
 interface BackupSettingsViewProps {
   questions: KnowledgeQuestion[];
@@ -95,7 +95,6 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
   onRunNetworkSync,
   onToggleAutoSync,
 }) => {
-  const {isInstallable, isInstalled, install} = usePWAInstall();
   const isOnline = useOnlineStatus();
 
   const [restoreStrategy, setRestoreStrategy] = useState<'merge' | 'replace'>('merge');
@@ -838,74 +837,13 @@ export const BackupSettingsView: React.FC<BackupSettingsViewProps> = ({
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Windows PWA Installation Panel */}
-        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--card-shadow)]">
-          <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--border-hairline)]">
-            <Monitor className="w-5 h-5 text-[var(--accent-ink)]" aria-hidden="true" />
-            <h2 className="font-serif text-lg font-bold text-[var(--text-primary)]">
-              وضعیت برنامه ویندوز (PWA)
-            </h2>
-          </div>
-
-          {isInstalled ? (
-            <div className="flex items-start gap-3 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] p-4 text-xs text-[var(--success-text)] leading-relaxed">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                برنامه اکنون در حالت مستقل دسکتاپ (Standalone) اجرا می‌شود و برای استفاده آفلاین و سریع آماده است.
-              </span>
-            </div>
-          ) : (
-            <div className="space-y-4 text-sm text-[var(--text-secondary)] leading-relaxed">
-              <p>
-                می‌توانید «دانانما» را به‌عنوان یک نرم‌افزار مستقل روی ویندوز ۱۱ یا ۱۰ نصب کنید تا بدون نوار مرورگر و با دسترسی کامل آفلاین کار کند.
-              </p>
-              {isInstallable ? (
-                <button
-                  type="button"
-                  onClick={() => void install()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent)] text-xs font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
-                >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  <span>نصب مستقیم روی ویندوز</span>
-                </button>
-              ) : (
-                <ol className="list-decimal pr-5 space-y-1.5 text-xs text-[var(--text-secondary)]">
-                  <li>در مرورگر Edge یا Chrome روی دکمه نصب در نوار آدرس بالا کلیک کنید.</li>
-                  <li>
-                    گزینه <strong className="text-[var(--text-primary)]">Install دانانما</strong> را تایید کنید تا میانبر دسکتاپ ساخته شود.
-                  </li>
-                </ol>
-              )}
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-[var(--border-hairline)] grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-            <div>
-              <p className="text-[var(--text-muted)]">تعداد سوالات</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
-                {formatPersianNumber(questions.length)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[var(--text-muted)]">کل نمایش‌ها</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
-                {formatPersianNumber(totalExposures)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[var(--text-muted)]">کل پاسخ‌ها</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text-primary)] tabular-nums">
-                {formatPersianNumber(meta.totalAnswered)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[var(--text-muted)]">کد بعدی</p>
-              <p dir="ltr" className="mt-1 text-sm font-mono font-bold text-[var(--accent-ink)] text-right">
-                {nextCodePreview}
-              </p>
-            </div>
-          </div>
-        </section>
+        {/* Mobile APK, PWA & Desktop Installation Panel */}
+        <MobileInstallSettingsCard
+          questionsCount={questions.length}
+          totalExposures={totalExposures}
+          totalAnswered={meta.totalAnswered}
+          nextCodePreview={nextCodePreview}
+        />
 
         {/* File Export & Import Restore Panel */}
         <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5 shadow-[var(--card-shadow)]">

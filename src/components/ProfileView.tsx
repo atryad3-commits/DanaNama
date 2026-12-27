@@ -739,7 +739,93 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            {/* Mobile stacked cards for answer history */}
+            <div className="md:hidden divide-y divide-[var(--border-hairline)]">
+              {pageItems.map((row) => {
+                const liveQuestion = questionById.get(row.questionId);
+                return (
+                  <article key={row.id} className="p-4 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        {row.questionCode && (
+                          <QuestionCodeBadge code={row.questionCode} compact={true} />
+                        )}
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {row.category}
+                        </span>
+                        <DifficultyBadge
+                          difficulty={row.difficulty}
+                          showPoints={false}
+                          showTierTitle={false}
+                          compact={true}
+                        />
+                      </div>
+                      <span
+                        dir="ltr"
+                        className={`tabular-nums font-bold shrink-0 ${
+                          row.pointsEarned > 0
+                            ? 'text-[var(--success-ink)]'
+                            : row.pointsEarned < 0
+                              ? 'text-[var(--danger-ink)]'
+                              : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {row.pointsEarned > 0
+                          ? `+${formatPersianNumber(row.pointsEarned)}`
+                          : formatPersianNumber(row.pointsEarned)}
+                      </span>
+                    </div>
+                    <p className="text-sm font-medium text-[var(--text-primary)] leading-6">
+                      {row.questionText}
+                    </p>
+                    <div className="grid grid-cols-1 gap-1 text-[11px] bg-[var(--bg-subtle)] rounded-lg p-2.5">
+                      <div className="flex items-start gap-1.5">
+                        <span className="text-[var(--text-muted)] shrink-0">پاسخ شما:</span>
+                        <span
+                          className={`inline-flex items-start gap-1 font-medium ${
+                            row.isCorrect
+                              ? 'text-[var(--success-ink)]'
+                              : 'text-[var(--danger-ink)]'
+                          }`}
+                        >
+                          {row.isCorrect ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{row.selectedOptionText || `گزینه ${formatPersianNumber(row.selectedIndex + 1)}`}</span>
+                        </span>
+                      </div>
+                      {!row.isCorrect && (
+                        <div className="flex items-start gap-1.5 text-[var(--text-secondary)]">
+                          <span className="text-[var(--text-muted)] shrink-0">پاسخ صحیح:</span>
+                          <span>{row.correctOptionText || `گزینه ${formatPersianNumber(row.correctIndex + 1)}`}</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {formatPersianDate(row.answeredAt)}
+                      </span>
+                      {liveQuestion ? (
+                        <button
+                          type="button"
+                          onClick={() => onPracticeQuestion(liveQuestion)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>آزمون مجدد</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-[var(--text-muted)]">حذف‌شده</span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-right border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
@@ -879,7 +965,52 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               فقط خلاصه امتیاز و دقت کاربران نمایش داده می‌شود و جزئیات پاسخ‌ها کاملاً خصوصی باقی می‌ماند.
             </p>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile stacked cards for profile leaderboard */}
+          <div className="md:hidden divide-y divide-[var(--border-hairline)]">
+            {rankedProfiles.map((p, idx) => {
+              const isMe = p.id === profile.id;
+              const acc =
+                p.totalAnswered > 0 ? Math.round((p.totalCorrect / p.totalAnswered) * 100) : 0;
+              return (
+                <div
+                  key={p.id}
+                  className={`p-4 flex items-center justify-between gap-3 ${
+                    isMe ? 'bg-[var(--accent-soft)]/50' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-5 text-xs font-bold tabular-nums text-[var(--text-muted)] shrink-0">
+                      {formatPersianNumber(idx + 1)}
+                    </span>
+                    <span
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                      style={{backgroundColor: p.avatarColor}}
+                      aria-hidden="true"
+                    >
+                      {getProfileInitials(p.displayName)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {p.displayName}
+                        {isMe && (
+                          <span className="mr-1 text-[11px] font-normal text-[var(--accent-ink)]">
+                            (شما)
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {formatPersianNumber(p.totalAnswered)} پاسخ · دقت {formatPersianNumber(acc)}٪ · زنجیره {formatPersianNumber(p.bestStreak)}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold tabular-nums text-[var(--text-primary)] shrink-0">
+                    {formatPersianNumber(p.totalScore)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-right border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">

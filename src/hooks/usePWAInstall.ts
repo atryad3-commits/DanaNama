@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {isNativeCapacitorApp} from '../utils/apiBase';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -7,10 +8,12 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isNativeApp] = useState<boolean>(() => isNativeCapacitorApp());
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => isNativeCapacitorApp());
 
   useEffect(() => {
     const checkStandalone = () =>
+      isNativeCapacitorApp() ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as {standalone?: boolean}).standalone === true;
 
@@ -50,6 +53,7 @@ export function usePWAInstall() {
   return {
     isInstallable: !!deferredPrompt,
     isInstalled,
+    isNativeApp,
     install,
   };
 }

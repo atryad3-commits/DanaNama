@@ -20,11 +20,16 @@ import {
 } from 'firebase/firestore';
 import {auth, db, handleFirestoreError, OperationType} from '../db/firebase';
 import {
+  BookmarkRecord,
   CURRENT_SCHEMA_VERSION,
   DifficultyLevel,
   KnowledgeQuestion,
+  LearningSyncBundle,
   QuestionCategory,
+  QuestionNoteRecord,
   QuestionOrigin,
+  ReviewStateRecord,
+  StudyCollectionRecord,
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {sanitizeQuestionMedia} from '../utils/media';
@@ -543,3 +548,213 @@ export async function pullCloudBankPaginated(
     durationMs: Math.round(performance.now() - startedAt),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2: Cloud Sync for Leitner States, Collections, Bookmarks & Notes
+// ---------------------------------------------------------------------------
+
+export async function uploadLearningBundleToCloud(
+  bundle: LearningSyncBundle
+): Promise<{uploaded: number}> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('ابتدا وارد حساب ابری شوید.');
+  const uid = user.uid;
+
+  const ops: Array<{ref: ReturnType<typeof doc>; payload: Record<string, unknown>}> = [];
+
+  for (const r of bundle.reviewStates) {
+    const docId = sanitizeDocId(r.id, 'rs');
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      profileId: r.profileId.slice(0, 128),
+      questionId: r.questionId.slice(0, 128),
+      box: Math.min(5, Math.max(1, Math.trunc(r.box))),
+      easeFactor: Math.min(4.0, Math.max(1.3, Number(r.easeFactor) || 2.5)),
+      intervalDays: Math.min(3650, Math.max(0, Number(r.intervalDays) || 0)),
+      repetitions: Math.min(100000, Math.max(0, Math.trunc(r.repetitions || 0))),
+      lapses: Math.min(100000, Math.max(0, Math.trunc(r.lapses || 0))),
+      nextReviewAt: (r.nextReviewAt || r.updatedAt).slice(0, 64),
+      revision: Math.max(1, Math.trunc(r.revision || 1)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (r.lastQuality !== null) payload.lastQuality = r.lastQuality;
+    if (r.lastReviewedAt) payload.lastReviewedAt = r.lastReviewedAt.slice(0, 64);
+    if (r.deletedAt) payload.deletedAt = r.deletedAt.slice(0, 64);
+    ops.push({ref: doc(db, 'users', uid, 'reviewStates', docId), payload});
+  }
+
+  for (const c of bundle.studyCollections) {
+    if (c.name.trim().length < 2) continue;
+    const docId = sanitizeDocId(c.id, 'col');
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      profileId: c.profileId.slice(0, 128),
+      name: c.name.trim().slice(0, 60),
+      description: (c.description || '').slice(0, 240),
+      color: (c.color || '#0B63A6').slice(0, 20),
+      revision: Math.max(1, Math.trunc(c.revision || 1)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (c.deletedAt) payload.deletedAt = c.deletedAt.slice(0, 64);
+    ops.push({ref: doc(db, 'users', uid, 'studyCollections', docId), payload});
+  }
+
+  for (const b of bundle.bookmarks) {
+    const docId = sanitizeDocId(b.id, 'bm');
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      profileId: b.profileId.slice(0, 128),
+      questionId: b.questionId.slice(0, 128),
+      collectionIds: Array.from(new Set(b.collectionIds)).slice(0, 30),
+      revision: Math.max(1, Math.trunc(b.revision || 1)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (b.deletedAt) payload.deletedAt = b.deletedAt.slice(0, 64);
+    ops.push({ref: doc(db, 'users', uid, 'bookmarks', docId), payload});
+  }
+
+  for (const n of bundle.questionNotes) {
+    const docId = sanitizeDocId(n.id, 'note');
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      profileId: n.profileId.slice(0, 128),
+      questionId: n.questionId.slice(0, 128),
+      content: (n.content || '').slice(0, 2000),
+      revision: Math.max(1, Math.trunc(n.revision || 1)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (n.deletedAt) payload.deletedAt = n.deletedAt.slice(0, 64);
+    ops.push({ref: doc(db, 'users', uid, 'questionNotes', docId), payload});
+  }
+
+  let uploaded = 0;
+  try {
+    for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
+      const slice = ops.slice(i, i + MAX_BATCH_OPS);
+      const batch = writeBatch(db);
+      for (const op of slice) {
+        const snap = await getDoc(op.ref);
+        if (snap.exists()) {
+          const existingCreated = snap.data().createdAt;
+          const {createdAt: _c, ownerId: _o, profileId: _p, questionId: _q, ...rest} = op.payload;
+          void _c;
+          void _o;
+          void _p;
+          void _q;
+          batch.update(op.ref, {
+            ...rest,
+            ...(existingCreated ? {} : {}),
+          });
+        } else {
+          batch.set(op.ref, op.payload);
+        }
+        uploaded += 1;
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/learning`);
+  }
+
+  return {uploaded};
+}
+
+export async function pullLearningBundleFromCloud(): Promise<LearningSyncBundle> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('ابتدا وارد حساب ابری شوید.');
+  const uid = user.uid;
+
+  const toIso = (val: unknown): string => {
+    if (val && typeof val === 'object' && 'toDate' in val && typeof (val as {toDate: () => Date}).toDate === 'function') {
+      return (val as {toDate: () => Date}).toDate().toISOString();
+    }
+    return typeof val === 'string' ? val : new Date().toISOString();
+  };
+
+  try {
+    const [rsSnap, colSnap, bmSnap, noteSnap] = await Promise.all([
+      getDocs(query(collection(db, 'users', uid, 'reviewStates'), where('ownerId', '==', uid), limit(1000))),
+      getDocs(query(collection(db, 'users', uid, 'studyCollections'), where('ownerId', '==', uid), limit(300))),
+      getDocs(query(collection(db, 'users', uid, 'bookmarks'), where('ownerId', '==', uid), limit(1000))),
+      getDocs(query(collection(db, 'users', uid, 'questionNotes'), where('ownerId', '==', uid), limit(1000))),
+    ]);
+
+    const reviewStates: ReviewStateRecord[] = rsSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        profileId: String(data.profileId || ''),
+        questionId: String(data.questionId || ''),
+        box: (Math.min(5, Math.max(1, Number(data.box) || 1)) as ReviewStateRecord['box']),
+        easeFactor: Number(data.easeFactor) || 2.5,
+        intervalDays: Number(data.intervalDays) || 0,
+        repetitions: Number(data.repetitions) || 0,
+        lapses: Number(data.lapses) || 0,
+        lastQuality:
+          typeof data.lastQuality === 'number'
+            ? (data.lastQuality as ReviewStateRecord['lastQuality'])
+            : null,
+        lastReviewedAt: typeof data.lastReviewedAt === 'string' ? data.lastReviewedAt : null,
+        nextReviewAt: typeof data.nextReviewAt === 'string' ? data.nextReviewAt : toIso(data.updatedAt),
+        updatedAt: toIso(data.updatedAt),
+        revision: Number(data.revision) || 1,
+        deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : null,
+      };
+    });
+
+    const studyCollections: StudyCollectionRecord[] = colSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        profileId: String(data.profileId || ''),
+        name: String(data.name || ''),
+        description: String(data.description || ''),
+        color: String(data.color || '#0B63A6'),
+        createdAt: toIso(data.createdAt),
+        updatedAt: toIso(data.updatedAt),
+        revision: Number(data.revision) || 1,
+        deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : null,
+      };
+    });
+
+    const bookmarks: BookmarkRecord[] = bmSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        profileId: String(data.profileId || ''),
+        questionId: String(data.questionId || ''),
+        collectionIds: Array.isArray(data.collectionIds)
+          ? data.collectionIds.filter((c): c is string => typeof c === 'string')
+          : [],
+        createdAt: toIso(data.createdAt),
+        updatedAt: toIso(data.updatedAt),
+        revision: Number(data.revision) || 1,
+        deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : null,
+      };
+    });
+
+    const questionNotes: QuestionNoteRecord[] = noteSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        profileId: String(data.profileId || ''),
+        questionId: String(data.questionId || ''),
+        content: String(data.content || ''),
+        createdAt: toIso(data.createdAt),
+        updatedAt: toIso(data.updatedAt),
+        revision: Number(data.revision) || 1,
+        deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : null,
+      };
+    });
+
+    return {reviewStates, studyCollections, bookmarks, questionNotes};
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/learning`);
+    throw err;
+  }
+}
+

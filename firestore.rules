@@ -278,6 +278,98 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReviewState(data) {
+      return data.keys().hasAll([
+          'ownerId', 'profileId', 'questionId', 'box', 'easeFactor',
+          'intervalDays', 'repetitions', 'lapses', 'nextReviewAt',
+          'revision', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'profileId', 'questionId', 'box', 'easeFactor',
+          'intervalDays', 'repetitions', 'lapses', 'lastQuality',
+          'lastReviewedAt', 'nextReviewAt', 'revision', 'deletedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 128
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.box is int && data.box >= 1 && data.box <= 5
+        && data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 4.0
+        && data.intervalDays is number && data.intervalDays >= 0 && data.intervalDays <= 3650
+        && data.repetitions is int && data.repetitions >= 0 && data.repetitions <= 100000
+        && data.lapses is int && data.lapses >= 0 && data.lapses <= 100000
+        && (!('lastQuality' in data) || data.lastQuality == null || (data.lastQuality is int && data.lastQuality >= 1 && data.lastQuality <= 4))
+        && isOptionalString(data, 'lastReviewedAt', 64)
+        && data.nextReviewAt is string && data.nextReviewAt.size() >= 1 && data.nextReviewAt.size() <= 64
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && isOptionalString(data, 'deletedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyCollection(data) {
+      return data.keys().hasAll([
+          'ownerId', 'profileId', 'name', 'description', 'color',
+          'revision', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'profileId', 'name', 'description', 'color',
+          'revision', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 240
+        && data.color is string && data.color.size() >= 3 && data.color.size() <= 20
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && isOptionalString(data, 'deletedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data) {
+      return data.keys().hasAll([
+          'ownerId', 'profileId', 'questionId', 'collectionIds',
+          'revision', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'profileId', 'questionId', 'collectionIds',
+          'revision', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 128
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.collectionIds is list
+        && data.collectionIds.size() <= 30
+        && (
+          data.collectionIds.size() == 0
+          || (data.collectionIds[0] is string && data.collectionIds[0].size() <= 128)
+        )
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && isOptionalString(data, 'deletedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionNote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'profileId', 'questionId', 'content',
+          'revision', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'profileId', 'questionId', 'content',
+          'revision', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 128
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.content is string && data.content.size() <= 2000
+        && data.revision is int && data.revision >= 1 && data.revision <= 1000000
+        && isOptionalString(data, 'deletedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------- Health Check Probe ----------
     match /test/connection {
       allow get: if true;
@@ -474,6 +566,111 @@ service cloud.firestore {
             'totalQuestions', 'activeQuestions', 'answeredCount', 'correctCount', 'updatedAt'
           ]);
         allow delete: if false;
+      }
+
+      // Leitner / SM-2 Spaced Repetition States
+      match /reviewStates/{stateId} {
+        allow get: if isValidId(userId) && isValidId(stateId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(stateId)
+          && isVerifiedOwner(userId)
+          && isValidReviewState(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(stateId)
+          && isValidReviewState(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().profileId == existing().profileId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'box', 'easeFactor', 'intervalDays', 'repetitions', 'lapses',
+            'lastQuality', 'lastReviewedAt', 'nextReviewAt',
+            'revision', 'deletedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(stateId) && isAdmin();
+      }
+
+      // Custom Study Collections
+      match /studyCollections/{collectionId} {
+        allow get: if isValidId(userId) && isValidId(collectionId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(collectionId)
+          && isVerifiedOwner(userId)
+          && isValidStudyCollection(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(collectionId)
+          && isValidStudyCollection(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().profileId == existing().profileId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'color', 'revision', 'deletedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(collectionId) && isAdmin();
+      }
+
+      // Question Bookmarks
+      match /bookmarks/{bookmarkId} {
+        allow get: if isValidId(userId) && isValidId(bookmarkId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(bookmarkId)
+          && isVerifiedOwner(userId)
+          && isValidBookmark(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(bookmarkId)
+          && isValidBookmark(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().profileId == existing().profileId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'collectionIds', 'revision', 'deletedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(bookmarkId) && isAdmin();
+      }
+
+      // Personal Question Notes
+      match /questionNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn()
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(noteId)
+          && isVerifiedOwner(userId)
+          && isValidQuestionNote(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(noteId)
+          && isValidQuestionNote(incoming())
+          && (isVerifiedOwner(userId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().profileId == existing().profileId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content', 'revision', 'deletedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isAdmin();
       }
     }
   }

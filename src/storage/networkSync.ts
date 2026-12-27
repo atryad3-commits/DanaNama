@@ -1,5 +1,7 @@
 import {
+  applyRemoteLearningSyncBundle,
   applyRemoteSyncChanges,
+  getAllLearningSyncBundle,
   getMetaStats,
   getPendingSyncChanges,
   updateMetaStats,
@@ -7,11 +9,13 @@ import {
 import {
   KnowledgeBackupPayload,
   KnowledgeQuestion,
+  LearningSyncExchangeResponse,
   QuizSelectionMode,
   ServerBackupSnapshotInfo,
   SyncExchangeResponse,
   SyncNodeInfo,
 } from '../types/knowledge';
+import {getApiBaseUrl, isNativeCapacitorApp} from '../utils/apiBase';
 import {INetworkSyncTransport} from './storageAdapter';
 
 const SYNC_CHUNK_SIZE = 500;
@@ -38,7 +42,16 @@ function buildSyncHeaders(extra?: Record<string, string>): Record<string, string
 
 function normalizeBaseUrl(customUrl?: string): string {
   const trimmed = (customUrl ?? '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
+  if (!trimmed) {
+    const fallbackBase = getApiBaseUrl();
+    if (fallbackBase) return fallbackBase;
+    if (isNativeCapacitorApp()) {
+      throw new Error(
+        'برای همگام‌سازی شبکه در نسخه APK، ابتدا نشانی سرور دانانما را وارد کنید.'
+      );
+    }
+    return '';
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -156,6 +169,12 @@ export async function runBidirectionalNetworkSync(
     }
   }
 
+  try {
+    await runLearningNetworkSync(targetUrl, meta.lastSyncedAt);
+  } catch {
+    // Keep question sync successful even if an older LAN server lacks learning endpoint
+  }
+
   await updateMetaStats({
     lastSyncedAt: lastServerTime,
     networkSyncUrl: normalizeBaseUrl(targetUrl),
@@ -170,6 +189,32 @@ export async function runBidirectionalNetworkSync(
     serverTotalQuestions: lastServerTotalQuestions,
     chunksSent,
   };
+}
+
+export async function runLearningNetworkSync(
+  customServerUrl?: string,
+  sinceIso?: string | null
+): Promise<LearningSyncExchangeResponse> {
+  const base = normalizeBaseUrl(customServerUrl);
+  const bundle = await getAllLearningSyncBundle(undefined, sinceIso ?? null);
+  const res = await fetch(`${base}/api/sync/learning/exchange`, {
+    method: 'POST',
+    headers: buildSyncHeaders({'Content-Type': 'application/json'}),
+    body: JSON.stringify({
+      since: sinceIso ?? null,
+      bundle,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<LearningSyncExchangeResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `خطا در همگام‌سازی داده‌های مطالعه (${res.status})`);
+  }
+  if (data.remoteChanges) {
+    await applyRemoteLearningSyncBundle(data.remoteChanges);
+  }
+  return data as LearningSyncExchangeResponse;
 }
 
 export async function listServerBackups(

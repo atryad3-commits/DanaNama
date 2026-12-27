@@ -30,11 +30,15 @@ import {useOnlineStatus} from '../hooks/usePWAInstall';
 import {AppTheme, THEME_OPTIONS} from '../hooks/useTheme';
 import {
   AnswerRecord,
+  BookmarkRecord,
   DifficultyLevel,
   KnowledgeQuestion,
   ProfileAnswerHistoryEntry,
   QuestionCategory,
+  QuestionNoteRecord,
   QuizSelectionMode,
+  StudyCollectionRecord,
+  StudyGuideCache,
   UserKnowledgeMeta,
 } from '../types/knowledge';
 import {buildProfileQuestionStatsMap, computeKnowledgeAnalytics} from '../utils/analytics';
@@ -48,7 +52,8 @@ import {
   formatPersianNumber,
   sanitizeHttpUrl,
 } from '../utils/importExport';
-import {cryptoShuffle} from '../utils/random';
+import {resolveApiUrl} from '../utils/apiBase';
+import {nextOptionPermutation} from '../utils/random';
 import {
   getSavedSoundPreference,
   playCorrectSound,
@@ -58,6 +63,7 @@ import {
 import {DifficultyBadge} from './DifficultyBadge';
 import {QuestionCodeBadge} from './QuestionCodeBadge';
 import {QuestionEditorModal} from './QuestionEditorModal';
+import {QuestionStudyTools} from './QuestionStudyTools';
 import {MathRichText, QuestionVisuals} from './QuestionVisuals';
 
 interface QuizStageProps {
@@ -89,6 +95,17 @@ interface QuizStageProps {
   onNextQuestion: () => void;
   onNavigateCurator: () => void;
   onOpenCommandPalette: () => void;
+  bookmarks?: BookmarkRecord[];
+  questionNotes?: QuestionNoteRecord[];
+  studyCollections?: StudyCollectionRecord[];
+  onToggleBookmark?: (questionId: string) => Promise<void>;
+  onSetBookmarkCollections?: (questionId: string, collectionIds: string[]) => Promise<void>;
+  onCreateCollection?: (name: string) => Promise<StudyCollectionRecord>;
+  onSaveNote?: (questionId: string, content: string) => Promise<void>;
+  onSaveStudyGuide?: (
+    questionId: string,
+    partial: Partial<Omit<StudyGuideCache, 'updatedAt'>>
+  ) => Promise<void>;
 }
 
 type UtilityTab = 'stats' | 'history' | 'settings';
@@ -120,6 +137,14 @@ export const QuizStage: React.FC<QuizStageProps> = ({
   onNextQuestion,
   onNavigateCurator,
   onOpenCommandPalette,
+  bookmarks,
+  questionNotes,
+  studyCollections,
+  onToggleBookmark,
+  onSetBookmarkCollections,
+  onCreateCollection,
+  onSaveNote,
+  onSaveStudyGuide,
 }) => {
   const isOnline = useOnlineStatus();
   const [pendingOriginalIndex, setPendingOriginalIndex] = useState<number | null>(null);
@@ -159,8 +184,9 @@ export const QuizStage: React.FC<QuizStageProps> = ({
 
   const optionPermutation = useMemo(() => {
     void presentationKey;
-    return cryptoShuffle([0, 1, 2, 3]);
-  }, [presentationKey]);
+    if (!currentQuestion) return [0, 1, 2, 3] as [number, number, number, number];
+    return nextOptionPermutation(currentQuestion.id, currentQuestion.correctIndex);
+  }, [presentationKey, currentQuestion?.id, currentQuestion?.correctIndex]);
 
   useEffect(() => {
     setPendingOriginalIndex(null);
@@ -226,7 +252,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
     setIsLoadingDeepDive(true);
     setDeepDiveError(null);
     try {
-      const res = await fetch('/api/questions/analyze', {
+      const res = await fetch(resolveApiUrl('/api/questions/analyze'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -1122,6 +1148,36 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                 </div>
               </motion.div>
             )}
+
+            {!isFocusMode &&
+              onToggleBookmark &&
+              onSetBookmarkCollections &&
+              onCreateCollection &&
+              onSaveNote &&
+              onSaveStudyGuide && (
+                <div className="mt-6">
+                  <QuestionStudyTools
+                    question={currentQuestion}
+                    bookmark={
+                      bookmarks?.find(
+                        (b) => b.questionId === currentQuestion.id && !b.deletedAt
+                      ) ?? null
+                    }
+                    note={
+                      questionNotes?.find(
+                        (n) => n.questionId === currentQuestion.id && !n.deletedAt
+                      ) ?? null
+                    }
+                    collections={(studyCollections ?? []).filter((c) => !c.deletedAt)}
+                    isAnswered={selectedOriginalIndex !== null}
+                    onToggleBookmark={onToggleBookmark}
+                    onSetBookmarkCollections={onSetBookmarkCollections}
+                    onCreateCollection={onCreateCollection}
+                    onSaveNote={onSaveNote}
+                    onSaveStudyGuide={onSaveStudyGuide}
+                  />
+                </div>
+              )}
               </div>
             </div>
           </motion.article>
@@ -1136,7 +1192,7 @@ export const QuizStage: React.FC<QuizStageProps> = ({
           className="pt-4 space-y-4"
         >
         <div
-          className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-fit"
+          className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-lg border border-[var(--border-hairline)] w-full sm:w-fit overflow-x-auto no-scrollbar"
           role="tablist"
           aria-label="تب‌های اطلاعات جانبی آزمون"
         >
@@ -1320,46 +1376,75 @@ export const QuizStage: React.FC<QuizStageProps> = ({
                     تا پیش از این نوبت، پاسخی برای این سوال در دیتابیس ثبت نشده بود.
                   </p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-right text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
-                          <th className="py-2 font-medium">نوبت</th>
-                          <th className="py-2 font-medium">تاریخ و زمان</th>
-                          <th className="py-2 font-medium">پاسخ شما در آن نوبت</th>
-                          <th className="py-2 font-medium">نتیجه</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-hairline)]">
-                        {priorHistory.map((item, idx) => (
-                          <tr key={item.id} className="text-[var(--text-secondary)]">
-                            <td className="py-2 tabular-nums text-[var(--text-muted)]">
-                              {formatPersianNumber(priorHistory.length - idx)}
-                            </td>
-                            <td className="py-2 tabular-nums whitespace-nowrap">
-                              {formatPersianDate(item.answeredAt)}
-                            </td>
-                            <td className="py-2 text-[var(--text-primary)]">
-                              {currentQuestion.options[item.selectedIndex] ?? '—'}
-                            </td>
-                            <td className="py-2 whitespace-nowrap">
-                              {item.isCorrect ? (
-                                <span className="inline-flex items-center gap-1 font-medium text-[var(--success-ink)]">
-                                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>درست</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 font-medium text-[var(--danger-ink)]">
-                                  <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>نادرست</span>
-                                </span>
-                              )}
-                            </td>
+                  <>
+                    {/* Mobile stacked cards */}
+                    <div className="md:hidden divide-y divide-[var(--border-hairline)]">
+                      {priorHistory.map((item, idx) => (
+                        <div key={item.id} className="py-3 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-muted)] tabular-nums">
+                              نوبت {formatPersianNumber(priorHistory.length - idx)} · {formatPersianDate(item.answeredAt)}
+                            </span>
+                            {item.isCorrect ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-[var(--success-ink)] shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>درست</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-medium text-[var(--danger-ink)] shrink-0">
+                                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>نادرست</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[var(--text-primary)] leading-relaxed">
+                            {currentQuestion.options[item.selectedIndex] ?? '—'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                    {/* Desktop table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-right text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border-hairline)] text-[var(--text-muted)]">
+                            <th className="py-2 font-medium">نوبت</th>
+                            <th className="py-2 font-medium">تاریخ و زمان</th>
+                            <th className="py-2 font-medium">پاسخ شما در آن نوبت</th>
+                            <th className="py-2 font-medium">نتیجه</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-hairline)]">
+                          {priorHistory.map((item, idx) => (
+                            <tr key={item.id} className="text-[var(--text-secondary)]">
+                              <td className="py-2 tabular-nums text-[var(--text-muted)]">
+                                {formatPersianNumber(priorHistory.length - idx)}
+                              </td>
+                              <td className="py-2 tabular-nums whitespace-nowrap">
+                                {formatPersianDate(item.answeredAt)}
+                              </td>
+                              <td className="py-2 text-[var(--text-primary)]">
+                                {currentQuestion.options[item.selectedIndex] ?? '—'}
+                              </td>
+                              <td className="py-2 whitespace-nowrap">
+                                {item.isCorrect ? (
+                                  <span className="inline-flex items-center gap-1 font-medium text-[var(--success-ink)]">
+                                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>درست</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 font-medium text-[var(--danger-ink)]">
+                                    <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>نادرست</span>
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </>
             )}

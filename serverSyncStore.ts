@@ -936,3 +936,276 @@ export async function deleteServerBackup(snapshotId: string): Promise<void> {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2: Learning Bundle LWW Sync (Leitner, Collections, Bookmarks, Notes)
+// ---------------------------------------------------------------------------
+
+const LEARNING_DB_FILE = path.join(DATA_DIR, 'network-learning-db.json');
+
+interface ServerLearningRecordBase {
+  id: string;
+  profileId: string;
+  updatedAt: string;
+  revision: number;
+  deletedAt: string | null;
+  serverReceivedAt?: string;
+}
+
+interface NetworkLearningFile {
+  schemaVersion: number;
+  serverNodeId: string;
+  lastUpdatedAt: string | null;
+  reviewStates: Array<ServerLearningRecordBase & Record<string, unknown>>;
+  studyCollections: Array<ServerLearningRecordBase & Record<string, unknown>>;
+  bookmarks: Array<ServerLearningRecordBase & Record<string, unknown>>;
+  questionNotes: Array<ServerLearningRecordBase & Record<string, unknown>>;
+}
+
+async function readLearningDbFile(): Promise<NetworkLearningFile> {
+  await fs.mkdir(DATA_DIR, {recursive: true});
+  try {
+    const raw = await fs.readFile(LEARNING_DB_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<NetworkLearningFile>;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        schemaVersion: 1,
+        serverNodeId:
+          typeof parsed.serverNodeId === 'string' && parsed.serverNodeId
+            ? parsed.serverNodeId
+            : `srv_${crypto.randomUUID().slice(0, 8)}`,
+        lastUpdatedAt: typeof parsed.lastUpdatedAt === 'string' ? parsed.lastUpdatedAt : null,
+        reviewStates: Array.isArray(parsed.reviewStates) ? parsed.reviewStates : [],
+        studyCollections: Array.isArray(parsed.studyCollections) ? parsed.studyCollections : [],
+        bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
+        questionNotes: Array.isArray(parsed.questionNotes) ? parsed.questionNotes : [],
+      };
+    }
+  } catch {
+    // Initialize fresh learning sync store
+  }
+  const initial: NetworkLearningFile = {
+    schemaVersion: 1,
+    serverNodeId: `srv_${crypto.randomUUID().slice(0, 8)}`,
+    lastUpdatedAt: null,
+    reviewStates: [],
+    studyCollections: [],
+    bookmarks: [],
+    questionNotes: [],
+  };
+  await writeLearningDbAtomic(initial);
+  return initial;
+}
+
+async function writeLearningDbAtomic(data: NetworkLearningFile): Promise<void> {
+  await fs.mkdir(DATA_DIR, {recursive: true});
+  const tmpFile = `${LEARNING_DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(data), 'utf-8');
+  await fs.rename(tmpFile, LEARNING_DB_FILE);
+}
+
+function sanitizeLearningBase(raw: unknown): ServerLearningRecordBase | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 220) : '';
+  const profileId = typeof obj.profileId === 'string' ? obj.profileId.trim().slice(0, 120) : '';
+  if (!id || !profileId) return null;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+      ? obj.updatedAt.trim().slice(0, 64)
+      : new Date().toISOString();
+  const revision =
+    typeof obj.revision === 'number' && Number.isFinite(obj.revision) && obj.revision >= 1
+      ? Math.trunc(obj.revision)
+      : 1;
+  const deletedAt =
+    typeof obj.deletedAt === 'string' && obj.deletedAt.trim()
+      ? obj.deletedAt.trim().slice(0, 64)
+      : null;
+  return {id, profileId, updatedAt, revision, deletedAt};
+}
+
+function sanitizeLearningItem(
+  kind: 'reviewStates' | 'studyCollections' | 'bookmarks' | 'questionNotes',
+  raw: unknown
+): (ServerLearningRecordBase & Record<string, unknown>) | null {
+  const base = sanitizeLearningBase(raw);
+  if (!base) return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (kind === 'reviewStates') {
+    const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim().slice(0, 120) : '';
+    if (!questionId) return null;
+    const rawBox = Number(obj.box);
+    const box = Number.isInteger(rawBox) && rawBox >= 1 && rawBox <= 5 ? rawBox : 1;
+    const rawEf = Number(obj.easeFactor);
+    const easeFactor = Number.isFinite(rawEf) ? Math.min(4, Math.max(1.3, rawEf)) : 2.5;
+    const rawInt = Number(obj.intervalDays);
+    const intervalDays = Number.isFinite(rawInt) && rawInt >= 0 ? Math.min(3650, rawInt) : 0;
+    const rawReps = Number(obj.repetitions);
+    const repetitions = Number.isInteger(rawReps) && rawReps >= 0 ? Math.min(100000, rawReps) : 0;
+    const rawLapses = Number(obj.lapses);
+    const lapses = Number.isInteger(rawLapses) && rawLapses >= 0 ? Math.min(100000, rawLapses) : 0;
+    const rawQ = Number(obj.lastQuality);
+    const lastQuality = Number.isInteger(rawQ) && rawQ >= 1 && rawQ <= 4 ? rawQ : null;
+    return {
+      ...base,
+      questionId,
+      box,
+      easeFactor,
+      intervalDays,
+      repetitions,
+      lapses,
+      lastQuality,
+      lastReviewedAt:
+        typeof obj.lastReviewedAt === 'string' ? obj.lastReviewedAt.slice(0, 64) : null,
+      nextReviewAt:
+        typeof obj.nextReviewAt === 'string'
+          ? obj.nextReviewAt.slice(0, 64)
+          : base.updatedAt,
+    };
+  }
+
+  if (kind === 'studyCollections') {
+    const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+    if (!name) return null;
+    return {
+      ...base,
+      name,
+      description: typeof obj.description === 'string' ? obj.description.trim().slice(0, 240) : '',
+      color: typeof obj.color === 'string' ? obj.color.trim().slice(0, 20) : '#0B63A6',
+      createdAt:
+        typeof obj.createdAt === 'string' ? obj.createdAt.slice(0, 64) : base.updatedAt,
+    };
+  }
+
+  if (kind === 'bookmarks') {
+    const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim().slice(0, 120) : '';
+    if (!questionId) return null;
+    const collectionIds = Array.isArray(obj.collectionIds)
+      ? Array.from(
+          new Set(
+            obj.collectionIds
+              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+              .map((c) => c.trim().slice(0, 120))
+          )
+        ).slice(0, 30)
+      : [];
+    return {
+      ...base,
+      questionId,
+      collectionIds,
+      createdAt:
+        typeof obj.createdAt === 'string' ? obj.createdAt.slice(0, 64) : base.updatedAt,
+    };
+  }
+
+  const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim().slice(0, 120) : '';
+  if (!questionId) return null;
+  const content = typeof obj.content === 'string' ? obj.content.trim().slice(0, 2000) : '';
+  return {
+    ...base,
+    questionId,
+    content,
+    createdAt:
+      typeof obj.createdAt === 'string' ? obj.createdAt.slice(0, 64) : base.updatedAt,
+  };
+}
+
+function isIncomingNewer(
+  existing: {updatedAt: string; revision: number},
+  incoming: {updatedAt: string; revision: number}
+): boolean {
+  const exMs = Date.parse(existing.updatedAt || '') || 0;
+  const inMs = Date.parse(incoming.updatedAt || '') || 0;
+  if (inMs !== exMs) return inMs > exMs;
+  return incoming.revision > existing.revision;
+}
+
+export async function exchangeServerLearningSync(params: {
+  since: string | null;
+  bundle: {
+    reviewStates?: unknown[];
+    studyCollections?: unknown[];
+    bookmarks?: unknown[];
+    questionNotes?: unknown[];
+  };
+}) {
+  return withLock(async () => {
+    const db = await readLearningDbFile();
+    const serverTime = new Date().toISOString();
+    const kinds: Array<'reviewStates' | 'studyCollections' | 'bookmarks' | 'questionNotes'> = [
+      'reviewStates',
+      'studyCollections',
+      'bookmarks',
+      'questionNotes',
+    ];
+
+    let receivedCount = 0;
+    let acceptedOnServer = 0;
+
+    for (const kind of kinds) {
+      const incomingList = Array.isArray(params.bundle[kind])
+        ? params.bundle[kind]!.slice(0, 3000)
+        : [];
+      const currentList = db[kind];
+      const byId = new Map<string, number>();
+      for (let i = 0; i < currentList.length; i += 1) {
+        byId.set(currentList[i].id, i);
+      }
+
+      for (const raw of incomingList) {
+        const clean = sanitizeLearningItem(kind, raw);
+        if (!clean) continue;
+        receivedCount += 1;
+        const existingIdx = byId.get(clean.id);
+        if (existingIdx === undefined) {
+          const stored = {...clean, serverReceivedAt: serverTime};
+          byId.set(stored.id, currentList.length);
+          currentList.push(stored);
+          acceptedOnServer += 1;
+        } else if (isIncomingNewer(currentList[existingIdx], clean)) {
+          currentList[existingIdx] = {...clean, serverReceivedAt: serverTime};
+          acceptedOnServer += 1;
+        }
+      }
+    }
+
+    if (acceptedOnServer > 0) {
+      db.lastUpdatedAt = serverTime;
+      await writeLearningDbAtomic(db);
+    }
+
+    const sinceMs = params.since ? Date.parse(params.since) || 0 : 0;
+    const filterSince = <T extends ServerLearningRecordBase>(list: T[]) =>
+      sinceMs > 0
+        ? list.filter(
+            (item) => (Date.parse(item.serverReceivedAt || item.updatedAt) || 0) > sinceMs
+          )
+        : list;
+
+    const remoteChanges = {
+      reviewStates: filterSince(db.reviewStates),
+      studyCollections: filterSince(db.studyCollections),
+      bookmarks: filterSince(db.bookmarks),
+      questionNotes: filterSince(db.questionNotes),
+    };
+    const sentToClient =
+      remoteChanges.reviewStates.length +
+      remoteChanges.studyCollections.length +
+      remoteChanges.bookmarks.length +
+      remoteChanges.questionNotes.length;
+
+    return {
+      serverNodeId: db.serverNodeId,
+      serverTime,
+      remoteChanges,
+      stats: {
+        receivedCount,
+        acceptedOnServer,
+        sentToClient,
+      },
+    };
+  });
+}
+
+
